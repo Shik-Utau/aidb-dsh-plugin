@@ -1,0 +1,35 @@
+{
+  "matcreator_commit": "46737212860c53ca739c28ee02ac8db2a2fab7fc",
+  "aidb_commit": "0f560ee3bf72d076aa438a04c0181f791458ab76",
+  "dsh_commit": "4b399c39a6d1479cd84ca591b4d7c88e24d38a96",
+  "installed_skill_source_resources": {
+    "SKILL.md": "5fb06776c4b3a99fbd0c9c8a0023360673b573a3a2ffa9b94993e0470d7eeb4a",
+    "references/acceptance-plan.md": "6bab64c7cfe3965b7d7a69d500a53339ef253952e6046ddc0a47601d67306961",
+    "references/agent-setup.md": "596077e7fd61f45886b818e1aeb00ff56e00acc3ab6f69b310b0d32b30b9fdea",
+    "references/interface-contract.md": "af8919bdf2e4204ddb606c739c2eb75f0bd5cdbfd91a9a4575e99dac31c207ec",
+    "references/owner-handoffs.md": "fb7bd0b5e082de36275d7ddd0722df98e39ca5bbf60f8a8528f92562d0644a28",
+    "scripts/aidb_client.py": "46ff0ae12d525fe7cdce167378842b30c2706d97d09ea46a5cdd31f09326d76f",
+    "scripts/aidb_loop_adapter.py": "cc9fe12a0769599db9443cbce0d3e078c4855974531dd571cd54d891ee553000",
+    "scripts/aidb_ops.py": "643c984ddb48f858447f81bf415d89918bf8bdb0bb6f2aa5916e0cfec88d6c77",
+    "scripts/aidb_server.py": "fc3fcdfa2f442350b1ed2d20112ae709b92af5ecb67f7387dff17d6fa105e5f6",
+    "scripts/run_concurrency_benchmark.py": "b5180317ecade99e02c2a6785c2cd37ba94a2e83af1872519cb07c04c81d553c",
+    "scripts/verify_env.py": "6228763d93746d1961e1623f9001b780059d24e4dce6680aa77a148b65473d4a",
+    "templates/acceptance-report.md": "c75a9c7fe492bced9a00a28809ad44d0860ce3d1baf23327ae9d43b1be5e6936",
+    "templates/bridge_config.example.json": "8428c51eba97730a0c88db03ac9bf5196fd742a38fdf0fe71b250ec17dfa78c1",
+    "templates/finetune_plan.yaml": "f48369822bc48c461a66f543867d5200883c39e66ef8df8882cdb2671052fe03",
+    "templates/renaissance_config.yaml": "97f95544dc7d828f29bdb632c587ef637ad8437b99bddf6aaf2e3fa34b2917f6",
+    "templates/srtio3-task.json": "ed6739897327f2c6f1d3ee9d0cd336a591770e32816141e41531c4bcedec8e27",
+    "templates/trigger-cases.json": "4276bfcea02ea3c828a9c24c9a78d287919bb9a3fc220a95efa5f5bd11290969"
+  },
+  "matcreator_source_files": {
+    "src/matcreator/aidb/service.py": "0273186f34c6a326df6e77b15741f993c2e50884fca79b52ab1a33064a5d50a5",
+    "src/matcreator/aidb/facts.py": "05c917a5afcfc41d6dab62b034c82ea69c0639863f64d4199785ff8430181ebe",
+    "web/vite-frontend/src/features/aidb/records.js": "a09250a56b7b333502d48f474ee4638550e7994be4bde4acdfc3c751dd2ab7a1",
+    "src/matcreator/aidb/archive.py": "fee38c9a74a62559688a098e72d81dea915592ebc3d86ce8d60d2f90ac84a749",
+    "src/matcreator/aidb/archive_database.py": "bf2c41da5e7257dc8ec9be5d7e933fe6f5404240ce58692cf6ffd4f1cb405313",
+    "src/matcreator/aidb/vasp_archive.py": "2ec5810d5926f8f5e3938ae8a311f74e253f31c15b1aebf74900184c2f16af79",
+    "src/matcreator/aidb/aimd.py": "d694b5cbbb887650e0940987a871f6ed3b746f07791926ca69731b7cfd8aa118",
+    "src/matcreator/aidb/band_structure.py": "a98ab47653f33bca3018e1d9338b6201d21f79cd43611994b70f0c66e14e4dbd",
+    "src/matcreator/aidb/exports.py": "c366940f996336cd83a045d567f9962d18f275d7ff4dabac24fbdbbf8ddc269e"
+  }
+}

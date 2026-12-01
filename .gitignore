@@ -1,0 +1,8 @@
+node_modules/
+lib/
+dist/
+__pycache__/
+*.pyc
+*.tgz
+*.zip
+.aidb-sessions/

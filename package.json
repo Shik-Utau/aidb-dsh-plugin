@@ -1,0 +1,70 @@
+{
+  "name": "@aidb/dsh-plugin",
+  "version": "0.1.3",
+  "description": "Query, inspect, archive, and export materials calculation records",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "dsh": "0.2.3-alpha.2"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "plugin.yaml",
+    "cordis.patch.yml",
+    "lib/index.js",
+    "lib/client.js",
+    "locale/",
+    "python/",
+    "runtime/",
+    "scripts/operate.py",
+    "skills/",
+    "PROVENANCE.json",
+    "PAYLOAD.sha256.json",
+    "README.md",
+    "requirements-science.lock"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
+    "@deepseek-ai/schemastery": "*",
+    "@deepseek-ai/dsh-client-ui-tool": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.2",
+    "react": "^18.2.0",
+    "@deepseek-ai/dsh-api-gateway": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.2",
+    "zod": "^4.6.6",
+    "@deepseek-ai/dsh-client-ui-file-actions": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-util-values": "0.2.3-alpha.2"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "test:dsh": "node --import tsx/esm tests/dsh-smoke.ts",
+    "build": "node --import tsx/esm scripts/build.mjs",
+    "test:remote": "node --import tsx/esm tests/remote-smoke.ts"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "platforms": [
+        "linux"
+      ]
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-api-gateway",
+        "@deepseek-ai/dsh-client-ui-file-actions"
+      ],
+      "platform": "web"
+    }
+  }
+}

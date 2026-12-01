@@ -1,0 +1,4 @@
+# Explicit external database locations; relative paths resolve beside this file.
+ase_sqlite:
+  path: ./materials.db
+  json_sidecar_path: ./materials.sidecar.json

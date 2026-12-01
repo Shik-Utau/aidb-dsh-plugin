@@ -1,0 +1,7 @@
+name: aidb
+version: 0.1.3
+description: Query, inspect, archive, and export materials calculation records
+host: ./lib/index.js
+client: ./lib/client.js
+skills:
+  - ./skills/ai-ready-db

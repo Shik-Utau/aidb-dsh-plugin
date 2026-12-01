@@ -1,0 +1,3 @@
+- insert:
+    - id: aidb
+      name: '@aidb/dsh-plugin'
