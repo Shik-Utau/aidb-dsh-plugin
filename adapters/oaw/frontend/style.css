@@ -1,0 +1,181 @@
+.aidb-app, .aidb-preview {
+  --aidb-accent: #2e7d6b;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.aidb-app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+
+.aidb-toolbar, .aidb-tabs, .aidb-actions, .aidb-bind-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aidb-toolbar > button:last-child {
+  margin-left: auto;
+}
+
+.aidb-badge {
+  color: var(--aidb-accent);
+  border: 1px solid color-mix(in srgb, var(--aidb-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--aidb-accent) 10%, transparent);
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 11px;
+}
+
+.aidb-app button {
+  font: inherit;
+  color: inherit;
+  background: var(--surface-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.aidb-app button:hover {
+  background: var(--surface-soft);
+}
+
+.aidb-app button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aidb-app button.aidb-primary {
+  background: var(--action-fill);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.aidb-tabs [role="tab"] {
+  border-color: transparent;
+  background: transparent;
+}
+
+.aidb-tabs [aria-selected="true"] {
+  color: var(--aidb-accent);
+  background: var(--accent-soft);
+}
+
+.aidb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.aidb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.aidb-app input[type="text"], .aidb-app textarea {
+  width: 100%;
+  box-sizing: border-box;
+  color: var(--ink);
+  background: var(--card-surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 7px 10px;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+}
+
+.aidb-bind-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.aidb-app textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.aidb-error {
+  margin: 0;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+
+.aidb-meta {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.aidb-table-wrap {
+  overflow: auto;
+  max-height: 280px;
+}
+
+.aidb-app table {
+  border-collapse: collapse;
+  width: 100%;
+  font: 12px/1.45 ui-monospace, Consolas, monospace;
+  text-align: left;
+}
+
+.aidb-app th, .aidb-app td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.aidb-app tbody tr {
+  cursor: pointer;
+}
+
+.aidb-app tbody tr:hover {
+  background: var(--surface-soft);
+}
+
+.aidb-pre {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--surface-soft);
+  font: 11px/1.55 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.aidb-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.aidb-preview strong {
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.aidb-preview p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

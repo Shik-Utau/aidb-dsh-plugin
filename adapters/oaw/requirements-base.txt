@@ -1,0 +1,9 @@
+# Base scientific dependencies for AIDB query, VASP archive, and export.
+# For full DPA finetune preparation (dpdata, torch, deepmd-kit, mpich),
+# see src/oaw_aidb/core/requirements-science.lock.
+numpy>=1.26
+ase>=3.23
+PyYAML>=6.0
+h5py>=3.10
+SQLAlchemy>=2.0
+pymatgen>=2024.1
