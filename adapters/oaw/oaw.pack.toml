@@ -1,0 +1,54 @@
+# Dependency intent only; installation and readiness are tracked separately.
+schema_version = 3
+runtime-resource-directories = ["src/oaw_aidb/core"]
+
+[compatibility]
+plugin_api = "1.27"
+oaw = ">=0.1.0"
+
+[distribution]
+id = "science.aidb"
+name = "AI-Ready Materials Database"
+
+[plugin]
+owner = "science.aidb"
+packs = ["science.aidb.default"]
+node_types = ["science.aidb"]
+
+[components.backend]
+project = "pyproject.toml"
+mode = "host-adapter"
+
+[components.frontend]
+entry = "frontend/index.tsx"
+project = "frontend/package.json"
+mode = "pack-build"
+
+[environments.scientific]
+target = "host-worker"
+provider = "python"
+requires_python = ">=3.12,<3.13"
+prepare = "on-use"
+management = "managed"
+sources = [{ path = "requirements-base.txt", kind = "requirements" }]
+verify_imports = [
+    "numpy",
+    "ase",
+    "yaml",
+    "h5py",
+    "sqlalchemy",
+    "pymatgen.io.vasp.outputs",
+]
+
+[features.database]
+environments = ["scientific"]
+
+[prerequisites.finetune-runtime]
+kind = "resource"
+description = "Optional DPA finetuning preparation requires dpdata, torch, deepmd-kit, mpich (see src/oaw_aidb/core/requirements-science.lock) and a verified checkpoint file."
+optional = true
+
+[features.finetune-prepare]
+environments = ["scientific"]
+prerequisites = ["finetune-runtime"]
+optional = true
