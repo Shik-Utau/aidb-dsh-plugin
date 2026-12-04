@@ -2,19 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import type { FrontendPlugin, PluginViewProps } from "@oaw/plugin-api";
 import "./style.css";
 
+type ReadinessGroup = {
+  ready: boolean;
+  missing: { code: string; field: string; message: string }[];
+};
+
 type AidbStatus = {
-  status: "ready" | "needs_configuration";
-  session_id: string;
-  workspace: string;
-  python?: string | null;
-  python_executable: boolean;
-  core_available: boolean;
-  default_config_path?: string | null;
-  binding?: {
-    binding_id?: string;
-    config_path?: string;
-    read_only?: boolean;
-  } | null;
+  binding: {
+    status: "unbound" | "default_available" | "default_unavailable" | "bound" | "stale";
+    default_bound: boolean;
+    writable: boolean;
+    record_count: number | null;
+  };
+  readiness: Record<"read" | "archive" | "finetune", ReadinessGroup>;
 };
 
 type QueryRecord = {
@@ -27,7 +27,7 @@ type QueryRecord = {
   [key: string]: unknown;
 };
 
-type QueryResult = {
+type QueryResult = AidbStatus & {
   status: string;
   outcome?: string;
   message?: string;
@@ -39,6 +39,22 @@ type QueryResult = {
 };
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+const groupLabels = { read: "Read", archive: "Archive", finetune: "Finetune" } as const;
+const groups = Object.keys(groupLabels) as (keyof typeof groupLabels)[];
+
+function bindingLabel(binding: AidbStatus["binding"]) {
+  const labels = {
+    unbound: "No database bound",
+    default_available: "Default database available",
+    default_unavailable: "Default database unavailable",
+    bound: binding.default_bound ? "Default database bound" : "Database bound",
+    stale: "Database binding needs repair",
+  };
+  const access = binding.status === "bound" ? (binding.writable ? " · Writable" : " · Write unavailable") : "";
+  const count = binding.record_count === null ? "" : ` · ${binding.record_count.toLocaleString()} records`;
+  return labels[binding.status] + access + count;
+}
 
 function Preview({ host, card }: PluginViewProps) {
   const [status, setStatus] = useState<AidbStatus>();
@@ -70,12 +86,10 @@ function Preview({ host, card }: PluginViewProps) {
         <p role="status">Loading…</p>
       ) : (
         <>
-          <strong>{status.status === "ready" ? "Ready" : "Setup required"}</strong>
-          <p>
-            {status.binding?.config_path
-              ? status.binding.config_path
-              : status.default_config_path || "No database bound"}
-          </p>
+          <strong>{bindingLabel(status.binding)}</strong>
+          <p>{groups.map((group) => (
+            `${groupLabels[group]} ${status.readiness[group].ready ? "ready" : "blocked"}`
+          )).join(" · ")}</p>
         </>
       )}
     </div>
@@ -90,7 +104,7 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
     String(card.config.default_config_path ?? ""),
   );
   const [workspaceRoot, setWorkspaceRoot] = useState(String(card.config.workspace_root ?? ""));
-  const [bindPath, setBindPath] = useState(String(card.config.default_config_path ?? ""));
+  const [bindPath, setBindPath] = useState("");
   const [conditionsJson, setConditionsJson] = useState('{\n  "limit": 20\n}');
   const [queryResult, setQueryResult] = useState<QueryResult>();
   const [detail, setDetail] = useState<Record<string, unknown>>();
@@ -135,10 +149,10 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
       const result = (await host.resourceAction("bind", {
         config_path: bindPath.trim(),
       })) as QueryResult;
+      setStatus(result);
       if (result.status !== "bound") {
         setError(result.message || `Bind returned: ${result.status}`);
       }
-      await refresh();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -159,6 +173,7 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
         conditions,
         deduplicate: true,
       })) as QueryResult;
+      setStatus(result);
       setQueryResult(result);
       if (result.status !== "complete" && result.message) {
         setError(result.repair ? `${result.message} (${result.repair})` : result.message);
@@ -192,7 +207,7 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
     <div className="aidb-app">
       <div className="aidb-toolbar">
         <span className="aidb-badge">
-          {status?.status === "ready" ? "AIDB · Ready" : "AIDB · Needs setup"}
+          {status ? bindingLabel(status.binding) : "AIDB"}
         </span>
         <div className="aidb-tabs" role="tablist">
           <button
@@ -221,6 +236,22 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
         <p className="aidb-error" role="alert">
           {error}
         </p>
+      )}
+
+      {status && (
+        <div className="aidb-panel">
+          {groups.map((group) => {
+            const { ready, missing } = status.readiness[group];
+            return ready ? (
+              <div key={group}>{groupLabels[group]} ready</div>
+            ) : (
+              <details key={group}>
+                <summary>{groupLabels[group]} blocked</summary>
+                <ul>{missing.map((reason) => <li key={reason.code}>{reason.message}</li>)}</ul>
+              </details>
+            );
+          })}
+        </div>
       )}
 
       {tab === "config" ? (
@@ -257,7 +288,6 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
               Save
             </button>
           </div>
-          {status && <pre className="aidb-pre">{JSON.stringify(status, null, 2)}</pre>}
         </div>
       ) : (
         <div className="aidb-panel">
@@ -265,10 +295,10 @@ export function AidbWorkspace({ host, card }: PluginViewProps) {
             <input
               type="text"
               value={bindPath}
-              placeholder="/path/to/database.yaml"
+              placeholder="Custom database YAML"
               onChange={(e) => setBindPath(e.target.value)}
             />
-            <button type="button" onClick={() => void bindDatabase()} disabled={busy}>
+            <button type="button" onClick={() => void bindDatabase()} disabled={busy || !bindPath.trim()}>
               Bind
             </button>
           </div>

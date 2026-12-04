@@ -12,10 +12,11 @@ class StatusInput(BaseModel):
 
 class BindInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    config_path: str = Field(
+    config_path: str | None = Field(
+        default=None,
         min_length=1,
         max_length=4096,
-        description="Explicit external AIDB YAML configuration path.",
+        description="External AIDB YAML path for explicit binding. Omit to inspect the card's binding and readiness.",
     )
 
 

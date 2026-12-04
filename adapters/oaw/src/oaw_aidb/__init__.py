@@ -7,7 +7,7 @@ from __future__ import annotations
 from importlib.resources import files
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from open_agent_world.plugin_api import (
     CapabilityDefinition,
     CapabilityGrantDefinition,
@@ -17,9 +17,11 @@ from open_agent_world.plugin_api import (
     PluginAsset,
     PluginDescriptor,
     RelationshipDefinition,
+    ResourceValidationError,
 )
 
 from . import runner, schemas
+from .readiness import public_result
 from .lifecycle import AidbLifecycle
 
 PREFIX = "science.aidb"
@@ -62,14 +64,14 @@ _OPERATIONS: tuple[tuple[str, str, type[BaseModel], str, str], ...] = (
         "bind",
         schemas.BindInput,
         "aidb_bind",
-        "Select the current session AIDB database using an explicit external YAML configuration path.",
+        "Inspect binding and read/archive/finetune readiness without arguments, or pass an external YAML path to explicitly select a database.",
     ),
     (
         "query",
         "query",
         schemas.QueryInput,
         "aidb_query",
-        "Query the bound AIDB database by formula, elements, domain, functional, tags, or properties. Returns a persistent result reference and bounded preview.",
+        "Query the bound or configured default AIDB database by formula, elements, domain, functional, tags, or properties. Returns a persistent result reference and bounded preview.",
     ),
     (
         "result",
@@ -156,7 +158,15 @@ _MANAGE_ACTIONS = _WRITE_ACTIONS + ("prepare_finetune", "confirm_finetune")
 
 def _make_resource_handler(action_key: str, core_op: str, model: type[BaseModel]):
     def handler(resource, arguments: dict[str, Any]) -> dict[str, Any]:
-        validated = model.model_validate(arguments or {}).model_dump(exclude_none=True)
+        try:
+            validated = model.model_validate(arguments or {}).model_dump(exclude_none=True)
+        except ValidationError as exc:
+            details = [
+                f"{'.'.join(map(str, error['loc'])) or 'arguments'}: {error['msg']}"
+                for error in exc.errors(include_input=False, include_context=False, include_url=False)
+            ]
+            message = public_result("Invalid AIDB arguments. " + "; ".join(details), resource.storage_path)
+            raise ResourceValidationError(message) from None
         if action_key == "result":
             validated["summary"] = True
         return runner.execute_operation(resource, core_op, validated)

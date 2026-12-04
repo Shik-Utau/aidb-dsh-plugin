@@ -33,3 +33,11 @@ Configure either per-card (`AidbConfig` / Workspace **Runtime** tab) or platform
 | `finetune_checkpoint` | `OAW_AIDB_FINETUNE_CHECKPOINT` | Optional DPA checkpoint path |
 | `finetune_branch` | `OAW_AIDB_FINETUNE_BRANCH` | Optional DPA branch name |
 | `finetune_output_root` | `OAW_AIDB_FINETUNE_OUTPUT_ROOT` | Optional output directory for prepared finetune datasets |
+
+## Binding and readiness
+
+The card status and tool responses include a `binding` summary with its state, opaque ID, default-binding flag, writability, and current database record count when available. The `readiness` object gives each of `read`, `archive`, and `finetune` a `ready` flag and a `missing` list with stable codes, configuration fields, and messages.
+
+Call `aidb_bind` with no arguments to inspect the card before acting. The first `aidb_query` can select the configured default automatically as a read-only binding. An explicit `aidb_bind` with `config_path` still selects an archive destination. Readiness describes the card defaults. Finetune preparation still accepts explicit `model` and `branch` overrides, and each operation performs its own validation.
+
+Returned paths beneath the effective card workspace are workspace-relative. External absolute paths are redacted in tool responses.

@@ -1,7 +1,6 @@
 """OAW subprocess bridge to the untouched AIDB core (scripts/operate.py)."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ from typing import Any
 from uuid import uuid4
 
 from open_agent_world.plugin_api import NodeResourceContext
+from .readiness import inspect, public_result
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 
@@ -136,57 +136,17 @@ def resolve_runtime(storage_path: Path) -> tuple[dict[str, Any], str]:
     if finetune_output_root:
         runtime["finetune_output_root"] = finetune_output_root
 
-    return runtime, str(Path(workspace_root).expanduser().resolve())
+    return runtime, os.path.realpath(os.path.expanduser(workspace_root))
 
 
 def session_id_for(node_id: str) -> str:
     return f"oaw:{node_id}"
 
 
-def read_binding(workspace: str, session_id: str) -> dict[str, Any] | None:
-    session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
-    binding_path = Path(workspace) / ".aidb-sessions" / session_hash / "binding.json"
-    if not binding_path.is_file():
-        return None
-    try:
-        data = json.loads(binding_path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
 def inspect_status(resource: NodeResourceContext, _arguments: dict[str, Any]) -> dict[str, Any]:
-    """Fast local status inspection for card preview and workspace UI."""
+    """Inspect the same sanitized metadata shown by tools."""
     runtime, workspace = resolve_runtime(resource.storage_path)
-    sid = session_id_for(resource.node_id)
-    binding = read_binding(workspace, sid)
-    python_path = runtime.get("python")
-    python_ok = bool(
-        python_path
-        and Path(python_path).expanduser().is_file()
-        and os.access(Path(python_path).expanduser(), os.X_OK)
-    )
-    aidb_root = Path(runtime["aidb_root"]).expanduser()
-    core_ok = OPERATE_SCRIPT.is_file() and (aidb_root / "ai_ready_db" / "cli.py").is_file()
-    return {
-        "status": "ready" if (python_ok and core_ok) else "needs_configuration",
-        "session_id": sid,
-        "workspace": workspace,
-        "python": python_path,
-        "python_executable": python_ok,
-        "aidb_root": str(aidb_root),
-        "core_available": core_ok,
-        "default_config_path": runtime.get("default_config_path"),
-        "binding": (
-            {
-                "binding_id": binding.get("binding_id"),
-                "config_path": binding.get("config_path"),
-                "read_only": bool(binding.get("read_only", False)),
-            }
-            if binding
-            else None
-        ),
-    }
+    return inspect(runtime, Path(workspace), session_id_for(resource.node_id), OPERATE_SCRIPT)
 
 
 def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
@@ -216,8 +176,28 @@ def execute_operation(
     operation: str,
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
-    """Run one structured AIDB operation via scripts/operate.py."""
+    """Run an existing operation and return its public result with current card metadata."""
     runtime, workspace = resolve_runtime(resource.storage_path)
+    workspace_path = Path(workspace)
+    session_id = session_id_for(resource.node_id)
+    if operation == "bind" and not arguments:
+        return inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT)
+    try:
+        result = _run_operation(resource, operation, arguments, runtime, workspace_path, session_id)
+    except OSError:
+        result = {"status": "needs_configuration", "message": "无法访问 AIDB 运行环境或工作区。"}
+    summary = inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT)
+    return {**public_result(result, workspace_path), "binding": summary["binding"], "readiness": summary["readiness"]}
+
+
+def _run_operation(
+    resource: NodeResourceContext,
+    operation: str,
+    arguments: dict[str, Any],
+    runtime: dict[str, Any],
+    workspace_path: Path,
+    session_id: str,
+) -> dict[str, Any]:
     python_path = runtime.get("python")
     if not python_path:
         return {
@@ -227,12 +207,12 @@ def execute_operation(
             "repair": "在卡片设置中填写 Python 3.12 科学环境路径，或由平台在 worker-common.env 配置 OAW_AIDB_PYTHON。",
         }
 
-    resolved_python = Path(python_path).expanduser()
+    resolved_python = Path(os.path.expanduser(python_path)).absolute()
     if not resolved_python.is_file() or not os.access(resolved_python, os.X_OK):
         return {
             "status": "needs_configuration",
             "capability": "base",
-            "message": f"配置的 Python 解释器不可执行：{resolved_python}",
+            "message": "配置的 Python 解释器不可执行。",
             "repair": "确认 Python 3.12 科学虚拟环境已创建且路径有效。",
         }
 
@@ -240,14 +220,13 @@ def execute_operation(
         return {
             "status": "needs_configuration",
             "capability": "base",
-            "message": f"缺少 AIDB 核心入口脚本：{OPERATE_SCRIPT}",
+            "message": "缺少 AIDB 核心入口脚本。",
         }
 
-    workspace_path = Path(workspace)
     workspace_path.mkdir(parents=True, exist_ok=True)
 
     trusted_context: dict[str, Any] = {
-        "session_id": session_id_for(resource.node_id),
+        "session_id": session_id,
         "workspace": str(workspace_path),
     }
     if operation in ("archive_batch", "archive_batch_retry"):
@@ -272,8 +251,9 @@ def execute_operation(
         if not key.startswith("AI_READY_DB_") and key not in ("PYTHONPATH", "PYTHONHOME")
     }
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONPATH"] = str(workspace_path / Path(os.path.expanduser(runtime["aidb_root"])))
 
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         [str(resolved_python), "-B", str(OPERATE_SCRIPT)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -281,42 +261,31 @@ def execute_operation(
         cwd=str(workspace_path),
         env=env,
         start_new_session=True,
-    )
+    ) as proc:
+        deadline = time.monotonic() + timeout
+        pending_input = encoded
+        while True:
+            remaining = deadline - time.monotonic()
+            cancelled = resource.cancelled.is_set()
+            if cancelled or remaining <= 0:
+                _terminate_process_group(proc)
+                state = "cancelled" if cancelled else "timeout"
+                message = "AIDB 操作已取消。" if cancelled else f"AIDB 操作超时（{timeout:g}s）。"
+                if operation in WRITE_OPERATIONS:
+                    state = "write_unverified"
+                    message += "写入状态未核实，请查询或使用批次回执确认。"
+                return {"status": state, "message": message}
+            try:
+                stdout_bytes, stderr_bytes = proc.communicate(pending_input, timeout=min(remaining, POLL_INTERVAL_SECONDS))
+                break
+            except subprocess.TimeoutExpired:
+                pending_input = None
 
-    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
-    try:
-        proc.stdin.write(encoded)
-        proc.stdin.close()
-    except BrokenPipeError:
-        pass
-
-    deadline = time.monotonic() + timeout
-    while proc.poll() is None:
-        if resource.cancelled.is_set():
-            _terminate_process_group(proc)
-            if operation in WRITE_OPERATIONS:
-                return {
-                    "status": "write_unverified",
-                    "message": "操作已被取消；写入状态未核实，请查询或使用批次回执确认。",
-                }
-            return {"status": "cancelled", "message": "AIDB 操作已取消。"}
-        if time.monotonic() >= deadline:
-            _terminate_process_group(proc)
-            if operation in WRITE_OPERATIONS:
-                return {
-                    "status": "write_unverified",
-                    "message": f"操作超时（{timeout:g}s）；写入状态未核实，请使用回执接口确认。",
-                }
-            return {"status": "timeout", "message": f"AIDB 操作超时（{timeout:g}s）。"}
-        time.sleep(POLL_INTERVAL_SECONDS)
-
-    stdout_bytes = proc.stdout.read(MAX_STDOUT_BYTES + 1)
-    stderr_bytes = proc.stderr.read(65536)
     if len(stdout_bytes) > MAX_STDOUT_BYTES:
         return {"status": "failed", "message": "AIDB 响应体积超出上限（16 MiB）。"}
 
     stdout_text = stdout_bytes.decode("utf-8", errors="replace").strip()
-    stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
+    stderr_text = stderr_bytes[-65536:].decode("utf-8", errors="replace").strip()
     if not stdout_text:
         return {
             "status": "write_unverified" if operation in WRITE_OPERATIONS else "failed",
