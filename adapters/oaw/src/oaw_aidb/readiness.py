@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 PROBE_TIMEOUT_SECONDS = 15
 DEPENDENCY_CACHE_SECONDS = 30
@@ -19,7 +20,7 @@ REDACTED_PATH = "[redacted path]"
 _PATH_IN_TEXT = re.compile(
     r"""\b(?:https?|s3)://[^\s"']+|"""
     r"""["'](?:/|[A-Za-z]:[\\/]|\\\\)[^"'\r\n]+["']|"""
-    r"""(?<![\w./\\])(?:file:/+|/+(?![\s/])|[A-Za-z]:[\\/]|\\\\)[^\s"'<>|,;()\[\]]+"""
+    r"""(?<![a-zA-Z0-9_./\\])(?:file:/+|/+(?![\s/])|[A-Za-z]:[\\/]|\\\\)[^\r\n"'<>|;()]+"""
 )
 
 _MISSING = {
@@ -29,6 +30,7 @@ _MISSING = {
     "base_dependencies_unavailable": ("python", "The Python 3.12 scientific runtime failed its dependency check."),
     "runtime_probe_unavailable": ("python", "The scientific runtime status could not be verified."),
     "workspace_unavailable": ("workspace_root", "The card workspace cannot store session data."),
+    "binding_lock_unavailable": ("workspace_root", "The card workspace cannot lock binding updates."),
     "binding_missing": ("binding", "Select a database or configure a default database."),
     "binding_stale": ("binding", "The current binding is stale or unreadable. An operator must repair it."),
     "binding_required": ("binding", "Run aidb_query to initialize the configured default binding."),
@@ -56,28 +58,53 @@ def _group(codes: list[str]) -> dict[str, Any]:
     }
 
 
-def _public_text(value: str, workspace: Path) -> str:
-    if value.startswith("/") and not value.startswith("//") and Path(value).is_relative_to(workspace):
-        relative = Path(value).relative_to(workspace)
-        if ".." not in relative.parts:
-            return _PATH_IN_TEXT.sub(_redact_match, relative.as_posix())
+def _public_text(value: str, workspace: Path, finetune_output: Path | None = None) -> str:
+    if value.startswith("/") and not value.startswith("//"):
+        path = Path(value)
+        for root, prefix in ((workspace, ""), (finetune_output, "finetune_output_root:")):
+            if root is not None and path.is_relative_to(root):
+                relative = path.relative_to(root)
+                if ".." not in relative.parts:
+                    return prefix + _PATH_IN_TEXT.sub(_redact_match, relative.as_posix())
     if value.startswith(("/", "file:/", "\\\\")) or re.match(r"^[A-Za-z]:[\\/]", value):
         return REDACTED_PATH
     return _PATH_IN_TEXT.sub(_redact_match, value)
 
 
 def _redact_match(match: re.Match[str]) -> str:
-    return match[0] if match[0].startswith(("http://", "https://", "s3://")) else REDACTED_PATH
+    value = match[0]
+    if not value.startswith(("http://", "https://", "s3://")):
+        return REDACTED_PATH
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return REDACTED_PATH
+    query = parse_qsl(url.query, keep_blank_values=True)
+    sanitized = [(_public_text(key, Path()), _public_text(item, Path())) for key, item in query]
+    fragment = _public_text(url.fragment, Path())
+    if sanitized == query and fragment == url.fragment:
+        return value
+    return urlunsplit(url._replace(query=urlencode(sanitized), fragment=fragment))
 
 
-def public_result(value: Any, workspace: Path) -> Any:
+def public_result(value: Any, workspace: Path, finetune_output: Path | None = None) -> Any:
     """Keep result fields and workspace-relative references, redacting host paths at the OAW seam."""
     if isinstance(value, str):
-        return _public_text(value, workspace)
+        return _public_text(value, workspace, finetune_output)
     if isinstance(value, list):
-        return [public_result(item, workspace) for item in value]
+        return [public_result(item, workspace, finetune_output) for item in value]
     if isinstance(value, dict):
-        return {_public_text(key, workspace): public_result(item, workspace) for key, item in value.items()}
+        result = {}
+        for key, item in value.items():
+            label = _public_text(key, workspace, finetune_output)
+            if label != key:
+                suffix = 1
+                prefix = label
+                while label in value or label in result:
+                    suffix += 1
+                    label = f"{prefix} ({suffix})"
+            result[label] = public_result(item, workspace, finetune_output)
+        return result
     return value
 
 
@@ -90,7 +117,15 @@ def _writable_directory(path: Path) -> bool:
         return False
 
 
-def _read_binding(session_root: Path, session_id: str) -> tuple[str, dict[str, Any]]:
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _read_binding(session_root: Path, workspace: Path, session_id: str) -> tuple[str, dict[str, Any]]:
+    # The persisted SessionAIDB binding also remains inspectable without a scientific interpreter.
     try:
         value = json.loads((session_root / "binding.json").read_bytes())
     except (FileNotFoundError, NotADirectoryError):
@@ -102,7 +137,7 @@ def _read_binding(session_root: Path, session_id: str) -> tuple[str, dict[str, A
     try:
         if (
             value.get("session_id") == session_id
-            and value.get("workspace") == str(session_root.parents[1])
+            and value.get("workspace") == str(workspace)
             and re.fullmatch(r"[a-f0-9]{32}", value.get("binding_id", ""))
             and Path(value["config_path"]).is_absolute()
             and hashlib.sha256(Path(value["config_path"]).read_bytes()).hexdigest() == value["config_sha256"]
@@ -114,27 +149,28 @@ def _read_binding(session_root: Path, session_id: str) -> tuple[str, dict[str, A
 
 
 def inspect(
-    runtime: dict[str, Any], workspace: Path, session_id: str, operate_script: Path
+    runtime: dict[str, Any], workspace: Path, session_id: str, operate_script: Path, *, verify_runtime: bool = True
 ) -> dict[str, Any]:
     """Report readiness for the card defaults without creating a session or database."""
     session_hash = hashlib.sha256(session_id.encode()).hexdigest()
     session_root = workspace / ".aidb-sessions" / session_hash
-    state, binding = _read_binding(session_root, session_id)
+    state, binding = _read_binding(session_root, workspace, session_id)
     default = runtime.get("default_config_path")
     selected = binding.get("config_path") if state != "unbound" else default
     read_only = state == "unbound" or bool(binding.get("read_only"))
     if state == "unbound" and default:
         state = "default_available"
         selected = os.path.expanduser(default)
-        if not Path(selected).is_absolute() or not Path(selected).is_file():
+        if not Path(selected).is_absolute() or not _is_file(Path(selected)):
             state, selected = "default_unavailable", None
 
     python = runtime.get("python")
     interpreter = Path(os.path.expanduser(python)).absolute() if python else None
-    python_ok = bool(interpreter and interpreter.is_file() and os.access(interpreter, os.X_OK))
+    python_ok = bool(interpreter and _is_file(interpreter) and os.access(interpreter, os.X_OK))
     core_root = workspace / Path(os.path.expanduser(runtime["aidb_root"]))
-    core_ok = operate_script.is_file() and (core_root / "ai_ready_db/cli.py").is_file()
+    core_ok = _is_file(operate_script) and _is_file(core_root / "ai_ready_db/cli.py")
     workspace_ok = _writable_directory(session_root)
+    binding_lock_ok = workspace_ok and _writable_file(session_root / "binding.lock")
     base = []
     if not python_ok:
         base.append("python_unavailable" if python else "python_missing")
@@ -145,7 +181,7 @@ def inspect(
 
     health = {}
     database = {}
-    if python_ok and core_ok:
+    if python_ok and core_ok and verify_runtime:
         health = _dependency_health(
             interpreter, operate_script, core_root, int(time.monotonic() // DEPENDENCY_CACHE_SECONDS)
         )
@@ -154,6 +190,8 @@ def inspect(
         if selected:
             database = _run_probe(interpreter, operate_script, core_root, "database",
                                   {"config_path": selected, "read_only": read_only}, timeout=3)
+    elif python_ok and core_ok:
+        base.append("runtime_probe_unavailable")
     if state == "default_available" and database.get("readable") is False:
         state = "default_unavailable"
     writable = state == "bound" and not read_only and database.get("writable")
@@ -161,9 +199,10 @@ def inspect(
         "status": state,
         "binding_id": binding.get("binding_id"),
         "default_configured": bool(default),
-        "default_bound": state == "bound" and (
-            read_only or bool(default and os.path.realpath(os.path.expanduser(default)) == selected)
+        "default_bound": state == "bound" and bool(
+            default and os.path.realpath(os.path.expanduser(default)) == selected
         ),
+        "read_only": state == "bound" and read_only,
         "writable": bool(writable),
         "record_count": database.get("record_count"),
     }
@@ -179,6 +218,8 @@ def inspect(
         read.append(unavailable)
     elif state == "bound" and database.get("readable") is False:
         read.append("database_unavailable")
+    elif state == "default_available" and workspace_ok and not binding_lock_ok:
+        read.append("binding_lock_unavailable")
 
     archive = base.copy()
     if unavailable:
@@ -187,28 +228,33 @@ def inspect(
         archive.append("binding_read_only")
     elif database.get("writable") is False:
         archive.append("database_not_writable")
+    if state == "bound" and workspace_ok and not binding_lock_ok:
+        archive.append("binding_lock_unavailable")
 
     finetune = read.copy()
     if state == "default_available":
         finetune.append("binding_required")
+    if state == "bound" and workspace_ok and not binding_lock_ok:
+        finetune.append("binding_lock_unavailable")
     if health.get("finetune"):
         finetune.append(health["finetune"])
-    if core_ok and not (core_root / "skills/dpa-fine-tuning/scripts/utils/config_extractor.py").is_file():
+    if core_ok and not _is_file(core_root / "skills/dpa-fine-tuning/scripts/utils/config_extractor.py"):
         finetune.append("finetune_core_unavailable")
     checkpoint = runtime.get("finetune_checkpoint")
     if not checkpoint:
         finetune.append("checkpoint_missing")
-    elif not (workspace / Path(os.path.expanduser(checkpoint))).is_file():
+    elif not _readable_checkpoint(workspace / Path(os.path.expanduser(checkpoint))):
         finetune.append("checkpoint_unavailable")
     if not runtime.get("finetune_branch"):
         finetune.append("branch_missing")
     output = runtime.get("finetune_output_root")
-    if output and not _writable_directory(workspace / Path(os.path.expanduser(output))):
+    output_dir = workspace / Path(os.path.expanduser(output)) if output else session_root / "finetune-data"
+    if workspace_ok and not _writable_directory(output_dir):
         finetune.append("finetune_output_unavailable")
 
     return {
         "status": "ready" if not read else "needs_configuration",
-        "session_id": session_id,
+        "session_id": _public_text(session_id, workspace),
         "python_executable": python_ok,
         "core_available": core_ok,
         "binding": binding_summary,
@@ -219,8 +265,13 @@ def inspect(
 @lru_cache(maxsize=32)
 def _dependency_health(interpreter, operate_script, core_root, _time_bucket):
     # Imports are expensive. Only dependency health is cached, so binding and record counts stay live.
-    result = _run_probe(interpreter, operate_script, core_root, "dependencies", {}, timeout=PROBE_TIMEOUT_SECONDS)
-    return {"base": "runtime_probe_unavailable"} if result.get("unavailable") else result
+    base = _run_probe(interpreter, operate_script, core_root, "base", {}, timeout=PROBE_TIMEOUT_SECONDS)
+    if base.get("unavailable"):
+        return {"base": "runtime_probe_unavailable"}
+    if base.get("base"):
+        return base
+    finetune = _run_probe(interpreter, operate_script, core_root, "finetune", {}, timeout=PROBE_TIMEOUT_SECONDS)
+    return {"finetune": "finetune_dependencies_unavailable"} if finetune.get("unavailable") else finetune
 
 
 def _run_probe(interpreter, operate_script, core_root, check, arguments, *, timeout):
@@ -231,26 +282,21 @@ def _run_probe(interpreter, operate_script, core_root, check, arguments, *, time
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=True,
             cwd=core_root, timeout=timeout,
         )
-        return json.loads(process.stdout)
+        result = json.loads(process.stdout)
+        return result if isinstance(result, dict) else {"unavailable": True}
     except (OSError, ValueError, subprocess.SubprocessError):
         return {"unavailable": True}
 
 
-def _probe_dependencies(runtime: dict) -> dict:
+def _probe_finetune_dependencies() -> dict:
     import importlib
 
-    from aidb_plugin.environment import diagnose
-
-    result = {}
-    if diagnose("query", {}, runtime):
-        result["base"] = "base_dependencies_unavailable"
     for module in ("dpdata", "torch", "deepmd.pt.utils.dataloader"):
         try:
             importlib.import_module(module)
         except Exception:
-            result["finetune"] = "finetune_dependencies_unavailable"
-            break
-    return result
+            return {"finetune": "finetune_dependencies_unavailable"}
+    return {}
 
 
 def _probe_database(config_path: str, read_only: bool) -> dict:
@@ -279,9 +325,19 @@ def _probe_database(config_path: str, read_only: bool) -> dict:
 
 
 def _writable_file(path: Path) -> bool:
-    if path.exists() or path.is_symlink():
-        return path.is_file() and os.access(path, os.W_OK)
-    return _writable_directory(path.parent)
+    try:
+        if path.exists() or path.is_symlink():
+            return path.is_file() and os.access(path, os.W_OK)
+        return _writable_directory(path.parent)
+    except OSError:
+        return False
+
+
+def _readable_checkpoint(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0 and os.access(path, os.R_OK)
+    except OSError:
+        return False
 
 
 if __name__ == "__main__":
@@ -289,11 +345,17 @@ if __name__ == "__main__":
 
     core, source, check = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
     sys.path[:0] = [str(core / "python"), str(core / "skills/ai-ready-db/scripts")]
+    from aidb_plugin.environment import diagnose
     from aidb_plugin.operations import runtime_environment
 
     runtime = {"aidb_root": str(source), "python": sys.executable}
     _, _, env = runtime_environment(runtime)
     sys.path[2:2] = env["PYTHONPATH"].split(os.pathsep)
     with redirect_stdout(sys.stderr):
-        outcome = _probe_dependencies(runtime) if check == "dependencies" else _probe_database(**json.load(sys.stdin))
+        if check == "base":
+            outcome = {"base": "base_dependencies_unavailable"} if diagnose("query", {}, runtime) else {}
+        elif check == "finetune":
+            outcome = _probe_finetune_dependencies()
+        else:
+            outcome = _probe_database(**json.load(sys.stdin))
     print(json.dumps(outcome))

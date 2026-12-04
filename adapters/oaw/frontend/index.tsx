@@ -11,6 +11,7 @@ type AidbStatus = {
   binding: {
     status: "unbound" | "default_available" | "default_unavailable" | "bound" | "stale";
     default_bound: boolean;
+    read_only: boolean;
     writable: boolean;
     record_count: number | null;
   };
@@ -51,7 +52,10 @@ function bindingLabel(binding: AidbStatus["binding"]) {
     bound: binding.default_bound ? "Default database bound" : "Database bound",
     stale: "Database binding needs repair",
   };
-  const access = binding.status === "bound" ? (binding.writable ? " · Writable" : " · Write unavailable") : "";
+  let access = "";
+  if (binding.status === "bound") {
+    access = binding.writable ? " · Writable" : binding.read_only ? " · Read-only" : " · Write unavailable";
+  }
   const count = binding.record_count === null ? "" : ` · ${binding.record_count.toLocaleString()} records`;
   return labels[binding.status] + access + count;
 }

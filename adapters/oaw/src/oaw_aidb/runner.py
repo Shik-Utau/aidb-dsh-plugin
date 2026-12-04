@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import signal
 import subprocess
+from tempfile import TemporaryFile
 import time
 from typing import Any
 from uuid import uuid4
@@ -36,6 +38,8 @@ RUNTIME_CONFIG_FILE = "runtime.json"
 
 MAX_STDIN_BYTES = 1024 * 1024
 MAX_STDOUT_BYTES = 16 * 1024 * 1024
+MAX_STDERR_BYTES = 16 * 1024 * 1024
+STDERR_TAIL_BYTES = 65536
 CANCEL_GRACE_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 0.05
 
@@ -86,6 +90,14 @@ def _nonempty(value: Any) -> str | None:
     return None
 
 
+def _configured_timeout(value: Any, default: float) -> float:
+    try:
+        seconds = float(value)
+    except (ValueError, TypeError):
+        return default
+    return seconds if math.isfinite(seconds) and seconds > 0 else default
+
+
 def resolve_runtime(storage_path: Path) -> tuple[dict[str, Any], str]:
     """Merge card runtime.json with environment fallbacks; return (runtime, workspace)."""
     saved = read_runtime_config(storage_path)
@@ -117,8 +129,8 @@ def resolve_runtime(storage_path: Path) -> tuple[dict[str, Any], str]:
         _nonempty(saved.get("finetune_output_root"))
         or _nonempty(os.environ.get("OAW_AIDB_FINETUNE_OUTPUT_ROOT"))
     )
-    query_timeout = float(saved.get("query_timeout") or 60.0)
-    batch_timeout = float(saved.get("batch_timeout") or 600.0)
+    query_timeout = _configured_timeout(saved.get("query_timeout"), 60.0)
+    batch_timeout = _configured_timeout(saved.get("batch_timeout"), 600.0)
 
     runtime: dict[str, Any] = {
         "aidb_root": aidb_root,
@@ -146,19 +158,21 @@ def session_id_for(node_id: str) -> str:
 def inspect_status(resource: NodeResourceContext, _arguments: dict[str, Any]) -> dict[str, Any]:
     """Inspect the same sanitized metadata shown by tools."""
     runtime, workspace = resolve_runtime(resource.storage_path)
-    return inspect(runtime, Path(workspace), session_id_for(resource.node_id), OPERATE_SCRIPT)
+    return inspect(runtime, Path(workspace), session_id_for(resource.node_id), OPERATE_SCRIPT,
+                   verify_runtime=not resource.cancelled.is_set())
 
 
 def _terminate_process_group(proc: subprocess.Popen[bytes]) -> None:
-    if proc.poll() is not None:
-        return
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
         return
     deadline = time.monotonic() + CANCEL_GRACE_SECONDS
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
+        proc.poll()
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
             return
         time.sleep(POLL_INTERVAL_SECONDS)
     try:
@@ -181,13 +195,20 @@ def execute_operation(
     workspace_path = Path(workspace)
     session_id = session_id_for(resource.node_id)
     if operation == "bind" and not arguments:
-        return inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT)
+        return inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT,
+                       verify_runtime=not resource.cancelled.is_set())
     try:
         result = _run_operation(resource, operation, arguments, runtime, workspace_path, session_id)
     except OSError:
         result = {"status": "needs_configuration", "message": "无法访问 AIDB 运行环境或工作区。"}
-    summary = inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT)
-    return {**public_result(result, workspace_path), "binding": summary["binding"], "readiness": summary["readiness"]}
+    interrupted = resource.cancelled.is_set() or result.get("status") in ("cancelled", "timeout", "write_unverified")
+    summary = inspect(runtime, workspace_path, session_id, OPERATE_SCRIPT, verify_runtime=not interrupted)
+    finetune_output = None
+    output = runtime.get("finetune_output_root")
+    if output and operation in ("prepare_finetune", "confirm_finetune"):
+        finetune_output = Path(os.path.realpath(workspace_path / os.path.expanduser(output)))
+    public = public_result(result, workspace_path, finetune_output)
+    return {**public, "binding": summary["binding"], "readiness": summary["readiness"]}
 
 
 def _run_operation(
@@ -253,51 +274,54 @@ def _run_operation(
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PYTHONPATH"] = str(workspace_path / Path(os.path.expanduser(runtime["aidb_root"])))
 
-    with subprocess.Popen(
-        [str(resolved_python), "-B", str(OPERATE_SCRIPT)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        cwd=str(workspace_path),
-        env=env,
-        start_new_session=True,
-    ) as proc:
-        deadline = time.monotonic() + timeout
-        pending_input = encoded
-        while True:
-            remaining = deadline - time.monotonic()
-            cancelled = resource.cancelled.is_set()
-            if cancelled or remaining <= 0:
-                _terminate_process_group(proc)
-                state = "cancelled" if cancelled else "timeout"
-                message = "AIDB 操作已取消。" if cancelled else f"AIDB 操作超时（{timeout:g}s）。"
-                if operation in WRITE_OPERATIONS:
-                    state = "write_unverified"
-                    message += "写入状态未核实，请查询或使用批次回执确认。"
-                return {"status": state, "message": message}
-            try:
-                stdout_bytes, stderr_bytes = proc.communicate(pending_input, timeout=min(remaining, POLL_INTERVAL_SECONDS))
-                break
-            except subprocess.TimeoutExpired:
-                pending_input = None
-
+    unverified = "write_unverified" if operation in WRITE_OPERATIONS else "failed"
+    with TemporaryFile() as stdin, TemporaryFile() as stdout, TemporaryFile() as stderr:
+        stdin.write(encoded)
+        stdin.seek(0)
+        with subprocess.Popen(
+            [str(resolved_python), "-B", str(OPERATE_SCRIPT)], stdin=stdin, stdout=stdout, stderr=stderr,
+            cwd=workspace_path, env=env, start_new_session=True,
+        ) as proc:
+            deadline = time.monotonic() + timeout
+            while True:
+                exited = proc.poll() is not None
+                stderr_size = os.fstat(stderr.fileno()).st_size
+                if os.fstat(stdout.fileno()).st_size > MAX_STDOUT_BYTES or stderr_size > MAX_STDERR_BYTES:
+                    _terminate_process_group(proc)
+                    return {"status": unverified, "message": "AIDB 响应体积超出上限（16 MiB）。"}
+                if exited:
+                    break
+                cancelled = resource.cancelled.is_set()
+                if cancelled or time.monotonic() >= deadline:
+                    _terminate_process_group(proc)
+                    state = "cancelled" if cancelled else "timeout"
+                    message = "AIDB 操作已取消。" if cancelled else f"AIDB 操作超时（{timeout:g}s）。"
+                    if operation in WRITE_OPERATIONS:
+                        state = "write_unverified"
+                        message += "写入状态未核实，请查询或使用批次回执确认。"
+                    return {"status": state, "message": message}
+                resource.cancelled.wait(POLL_INTERVAL_SECONDS)
+        stdout.seek(0)
+        stdout_bytes = stdout.read(MAX_STDOUT_BYTES + 1)
+        stderr.seek(max(0, stderr_size - STDERR_TAIL_BYTES))
+        stderr_bytes = stderr.read(STDERR_TAIL_BYTES)
     if len(stdout_bytes) > MAX_STDOUT_BYTES:
-        return {"status": "failed", "message": "AIDB 响应体积超出上限（16 MiB）。"}
+        return {"status": unverified, "message": "AIDB 响应体积超出上限（16 MiB）。"}
 
     stdout_text = stdout_bytes.decode("utf-8", errors="replace").strip()
-    stderr_text = stderr_bytes[-65536:].decode("utf-8", errors="replace").strip()
+    stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
     if not stdout_text:
         return {
-            "status": "write_unverified" if operation in WRITE_OPERATIONS else "failed",
+            "status": unverified,
             "message": stderr_text[-2000:] or f"AIDB 子进程异常退出（code={proc.returncode}）。",
         }
     try:
         result = json.loads(stdout_text)
     except ValueError:
         return {
-            "status": "write_unverified" if operation in WRITE_OPERATIONS else "failed",
+            "status": unverified,
             "message": f"AIDB 返回了非 JSON 输出：{stdout_text[-1000:]}",
         }
     if not isinstance(result, dict):
-        return {"status": "failed", "message": "AIDB 返回了非对象响应。"}
+        return {"status": unverified, "message": "AIDB 返回了非对象响应。"}
     return result

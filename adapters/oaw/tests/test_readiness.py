@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -71,6 +73,9 @@ class ReadinessTests(unittest.TestCase):
         (self.resource.storage_path / "runtime.json").write_text(json.dumps(config))
 
     def scientific_runtime(self, *, finetune=False):
+        python = sys.executable if sys.version_info[:2] == (3, 12) else shutil.which("python3.12")
+        if python is None:
+            self.skipTest("The scientific runtime requires Python 3.12.")
         source = self.root / "private-runtime"
         modules = {
             "numpy.py": "", "ase.py": "", "h5py.py": "", "sqlalchemy.py": "",
@@ -99,7 +104,7 @@ class ReadinessTests(unittest.TestCase):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(contents)
-        return {"python": sys.executable, "aidb_root": str(source)}
+        return {"python": python, "aidb_root": str(source)}
 
     def database(self, rows=0):
         config = self.root / "private database.yaml"
@@ -159,10 +164,16 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(query["binding"], self.status()["binding"])
         self.assertNotIn(str(self.root), json.dumps(query))
 
+        self.configure(python=sys.executable)
+        after_reset = self.status()["binding"]
+        self.assertEqual(after_reset["binding_id"], query["binding_id"])
+        self.assertFalse(after_reset["default_bound"])
+        self.assertTrue(after_reset["read_only"])
+
     def test_explicit_bind_retains_result_and_enables_archive_and_finetune(self):
         config = self.database(rows=2)
         checkpoint = self.root / "private-model.pt"
-        checkpoint.touch()
+        checkpoint.write_bytes(b"fixture checkpoint")
         self.configure(
             **self.scientific_runtime(finetune=True),
             default_config_path=str(config),
@@ -185,6 +196,13 @@ class ReadinessTests(unittest.TestCase):
         with sqlite3.connect(config.with_name("private-data.sqlite")) as connection:
             connection.execute("INSERT INTO systems VALUES (3)")
         self.assertEqual(self.status()["binding"]["record_count"], 3)
+        session_hash = hashlib.sha256(b"oaw:test-card").hexdigest()
+        output = self.resource.storage_path / ".aidb-sessions" / session_hash / "finetune-data"
+        output.touch()
+        checkpoint.write_bytes(b"")
+        self.assertEqual(self.missing(self.status(), "finetune"), {
+            "checkpoint_unavailable", "finetune_output_unavailable",
+        })
         config.write_text("{}")
         stale = self.status()
         self.assertEqual(stale["binding"]["status"], "stale")
@@ -248,8 +266,11 @@ class ReadinessTests(unittest.TestCase):
             "status": "complete",
             "items": [{"record_id": "one", "directory": str(workspace / "runs" / "one")}],
             "message": f'Unable to read "{private / "db.yaml"}" at /other/host/location.',
+            "diagnostic": f"文件路径{private / 'db.yaml'} changed",
             "artifacts": [{"path": str(private / "db.yaml"), "size": 42}],
             "uri": "https://example.org/record/one",
+            "uri_with_path": "https://example.org/view?file=/operator/private/db.yaml",
+            "path_keys": {"/operator/private/a": 1, "/operator/private/b": 2},
             "unit": "eV/Angstrom",
             "command": "dp --pt train input.json --finetune ../../model.pt",
             "data": "x" * 32_768,
@@ -267,6 +288,9 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(result["artifacts"], [{"path": "[redacted path]", "size": 42}])
         self.assertNotIn(str(self.root), json.dumps(result))
         self.assertNotIn("/other/host", result["message"])
+        self.assertNotIn("db.yaml", result["diagnostic"])
+        self.assertNotIn("/operator", result["uri_with_path"])
+        self.assertEqual(sorted(result["path_keys"].values()), [1, 2])
         for key in ("uri", "unit", "command", "data"):
             self.assertEqual(result[key], original[key])
 
@@ -276,3 +300,37 @@ class ReadinessTests(unittest.TestCase):
             self.tool("aidb_bind", {"config_path": [path], path: "unknown field"})
         self.assertNotIn(str(self.root), str(raised.exception))
         self.assertIn("config_path", str(raised.exception))
+
+    def test_finetune_launch_preserves_references_under_an_external_output_root(self):
+        output = self.root / "private-output"
+        plan = output / "plan-id"
+        self.configure(finetune_output_root=str(output))
+        result = {
+            "status": "prepared", "plan_id": "plan-id", "working_directory": str(plan),
+            "input_json": {"path": str(plan / "input.json")},
+            "command": "dp --pt train input.json --finetune ../../model.pt",
+        }
+        with patch.object(runner, "_run_operation", return_value=result):
+            for name, arguments in (
+                ("aidb_prepare_finetune", {"domain": "Si"}),
+                ("aidb_confirm_finetune", {"plan_id": "plan-id"}),
+            ):
+                with self.subTest(tool=name):
+                    response = self.tool(name, arguments)
+                    self.assertEqual(response["working_directory"], "finetune_output_root:plan-id")
+                    self.assertEqual(response["input_json"]["path"], "finetune_output_root:plan-id/input.json")
+                    self.assertEqual(response["command"], result["command"])
+                    self.assertNotIn(str(output), json.dumps(response))
+
+    def test_interrupted_write_skips_runtime_probe_and_is_unverified(self):
+        self.configure(**self.scientific_runtime(), batch_timeout=0.05)
+        script = self.root / "scripts" / "operate.py"
+        script.parent.mkdir()
+        script.write_text("import time\ntime.sleep(30)")
+        with (
+            patch.object(runner, "OPERATE_SCRIPT", script),
+            patch("oaw_aidb.readiness._dependency_health") as probe,
+        ):
+            result = self.tool("aidb_archive_batch", {"directories": ["runs/one"]})
+        self.assertEqual(result["status"], "write_unverified")
+        probe.assert_not_called()
