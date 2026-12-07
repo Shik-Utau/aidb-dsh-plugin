@@ -171,8 +171,27 @@ def batch_page(service, batch_id, *, offset=0, limit=20, item_index=None, attemp
             "unique_verified_record_count": len({i["record_id"] for i in value["items"] if category(i) in SUCCESS})}
 
 
+def _discover_vasp_directories(workspace, parent_dir: str) -> list[str]:
+    root = (workspace / parent_dir).resolve(strict=True)
+    if not root.is_dir() or not root.is_relative_to(workspace):
+        raise AIDBError("请选择当前工作区中的有效父目录", "needs_clarification")
+    found = sorted(
+        {
+            path.parent.relative_to(workspace).as_posix()
+            for pattern in ("vasprun.xml", "vasprun.xml.gz")
+            for path in root.rglob(pattern)
+            if path.is_file()
+        }
+    )
+    if not found:
+        raise AIDBError(f"目录下未找到任何 vasprun.xml / vasprun.xml.gz：{parent_dir}", "needs_clarification")
+    if len(found) > MAX_ITEMS:
+        raise AIDBError(f"扫描到 {len(found)} 个目录，超出单批上限 {MAX_ITEMS}，请分子目录归档", "needs_clarification")
+    return found
+
+
 def run_batch(service, args, *, parent_session_id=None, retry=False, batch_id=None):
-    """Archive only explicit inputs, or explicitly retry unresolved original items."""
+    """Archive explicit directories or scan a workspace parent directory for vasprun.xml."""
     if retry:
         path, value = owned_batch(service, args.get("batch_id"))
         indices = args.get("indices")
@@ -185,10 +204,20 @@ def run_batch(service, args, *, parent_session_id=None, retry=False, batch_id=No
         if any(category(value["items"][i - 1]) in SUCCESS for i in indices):
             raise AIDBError("已核实成功项目保留；仅选择失败、未核实或未执行项目重试", "needs_clarification")
     else:
+        parent_directory = args.get("parent_directory")
         directories = args.get("directories")
+        if isinstance(parent_directory, str) and parent_directory.strip():
+            directories = _discover_vasp_directories(service.workspace, parent_directory.strip())
+        elif (isinstance(directories, list) and len(directories) == 1
+              and isinstance(directories[0], str) and directories[0].strip()):
+            candidate = (service.workspace / directories[0].strip()).resolve()
+            if (candidate.is_dir() and candidate.is_relative_to(service.workspace)
+                    and not (candidate / "vasprun.xml").is_file()
+                    and not (candidate / "vasprun.xml.gz").is_file()):
+                directories = _discover_vasp_directories(service.workspace, directories[0].strip())
         if (not isinstance(directories, list) or not 1 <= len(directories) <= MAX_ITEMS
                 or any(not isinstance(d, str) or not d.strip() or len(d) > 4096 for d in directories)):
-            raise AIDBError("请明确提供 1–100 个已有结果目录；不自动搜索或扩展目录", "needs_clarification")
+            raise AIDBError("请提供 1–100 个 VASP 结果目录，或提供包含 vasprun.xml 子目录的 parent_directory", "needs_clarification")
         binding = service.binding(writable=True)
         batch_id = batch_id or uuid4().hex
         if not re.fullmatch(r"[a-f0-9]{32}", batch_id):

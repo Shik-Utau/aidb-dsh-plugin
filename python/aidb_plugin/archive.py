@@ -8,7 +8,7 @@ import subprocess
 from uuid import uuid4
 
 from aidb_plugin.service import AIDBError, _save
-from aidb_plugin.vasp_archive import parse_vasp_result, output_file, file_digest
+from aidb_plugin.vasp_archive import parse_vasp_result, output_file, _optional_output_file, file_digest
 
 
 READBACK_FIELDS = (
@@ -78,14 +78,18 @@ def archive_vasp_result(session, directory, source_ref=None, domain=None, *, par
             raise AIDBError('请选择当前工作区中的 VASP 结果目录', 'invalid_output')
         raw = parse_vasp_result(folder)
         if source_ref is not None:
-            paths = {name: output_file(folder, name) for name in ('vasprun.xml', 'OUTCAR')}
+            paths = {'vasprun.xml': output_file(folder, 'vasprun.xml')}
+            opt_outcar = _optional_output_file(folder, 'OUTCAR')
+            if opt_outcar is not None:
+                paths['OUTCAR'] = opt_outcar
             verified_hashes = raw['source_metadata']['vasp_facts']['source']['file_sha256']
             if any(file_digest(path) != verified_hashes.get(path.name) for path in paths.values()):
                 raise AIDBError('VASP 输出在解析后发生变化，请检查文件后重试', 'source_conflict')
             raw['source_id'] = source_ref['provider'] + ':' + source_ref['task_id']
             raw['source_metadata'].update(source_ref=source_ref, task_id=source_ref['task_id'],
                 domain=domain, binding_id=binding['binding_id'],
-                vasprun_xml=str(paths['vasprun.xml']), outcar=str(paths['OUTCAR']),
+                vasprun_xml=str(paths['vasprun.xml']),
+                **({'outcar': str(paths['OUTCAR'])} if 'OUTCAR' in paths else {}),
                 sha256={name: verified_hashes[path.name] for name, path in paths.items()})
         if expected_source_id is not None and raw["source_id"] != expected_source_id:
             return finish("source_conflict", source_id=raw["source_id"],

@@ -6,4 +6,5 @@ ase>=3.23
 PyYAML>=6.0
 h5py>=3.10
 SQLAlchemy>=2.0
+psycopg[binary]>=3.1
 pymatgen>=2024.1

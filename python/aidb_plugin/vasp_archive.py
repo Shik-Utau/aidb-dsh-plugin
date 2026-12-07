@@ -168,8 +168,145 @@ def md_ensemble(params, algorithm, isif, constant, version, atom_count, species_
     return None, ()
 
 
+def _optional_output_file(folder, name):
+    matches = [path for suffix in ('', '.gz') if (path := folder / (name + suffix)).is_file()]
+    if len(matches) > 1:
+        raise AIDBError(f'目录中存在多个 {name} 文件', 'invalid_output')
+    return matches[0] if matches else None
+
+
+def _parse_vasprun_only(folder, xml, *, verify_inputs=None, band_kpoints=None, capture_bands=None):
+    """Lightweight VASP parser using vasprun.xml alone (no OUTCAR required)."""
+    from monty.json import jsanitize
+    import numpy as np
+    from pymatgen.io.vasp.outputs import Vasprun
+    from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+
+    raw_hashes = {xml.name: file_digest(xml)}
+    hashes = {'vasprun.xml': file_digest(xml, uncompressed=True)}
+    try:
+        parsed = Vasprun(xml, parse_dos=False, parse_eigen=False, parse_potcar_file=False)
+        opener = gzip.open if xml.suffix == '.gz' else open
+        with opener(xml, 'rb') as stream:
+            generator = next(element for _, element in ElementTree.iterparse(stream) if element.tag == 'generator')
+        date = '.'.join((generator.findtext("i[@name='date']") or '').split())
+        time_str = (generator.findtext("i[@name='time']") or '').strip()
+        version = (generator.findtext("i[@name='version']") or 'unknown').strip()
+        params = jsanitize(dict(parsed.parameters), strict=True)
+        nsw, ibrion, icharg = (params.get(key) for key in ('NSW', 'IBRION', 'ICHARG'))
+        md = ibrion == 0 and isinstance(nsw, int) and nsw > 0
+        nscf = nsw == 0 and ibrion == -1 and icharg == 11
+        step = parsed.ionic_steps[-1]
+        structure = step['structure']
+        if {xml.name: file_digest(xml)} != raw_hashes:
+            raise AIDBError('VASP 原始输出在解析期间发生变化', 'invalid_output')
+        energy = float(step['electronic_steps'][-1]['e_0_energy'] if md else parsed.final_energy)
+        force = np.asarray(step.get('forces'), dtype=float)
+        if (not np.isfinite(energy) or force.shape != (len(structure), 3)
+                or not np.isfinite(force).all() or not np.isfinite(structure.lattice.matrix).all()
+                or structure.volume <= 0 or not np.isfinite(structure.frac_coords).all()):
+            raise AIDBError('XML 末帧缺少有效的晶胞、坐标、总能或逐原子力', 'invalid_output')
+        stress = None if nscf else step.get('stress')
+        stress_symmetrized = False
+        if stress is not None:
+            stress = np.asarray(stress, dtype=float)
+            if (stress.shape != (3, 3) or not np.isfinite(stress).all()
+                    or not np.allclose(stress, stress.T, rtol=0, atol=1e-5)):
+                raise AIDBError('XML 末帧应力张量无效', 'invalid_output')
+            stress_symmetrized = not np.allclose(stress, stress.T, rtol=0, atol=1e-6)
+            if stress_symmetrized:
+                stress = (stress + stress.T) / 2
+    except AIDBError:
+        raise
+    except (ArithmeticError, AttributeError, IndexError, KeyError, OSError, RuntimeError, StopIteration, SyntaxError,
+            TypeError, ValueError) as exc:
+        raise AIDBError(f'VASP vasprun.xml 不完整或无法解析：{exc}', 'invalid_output') from exc
+
+    if parsed.incar.get('ML_LMLFF'):
+        raise AIDBError('不支持该 VASP 计算的实际运行参数', 'unsupported_calculation')
+    sampling = {'source_ionic_steps': len(parsed.ionic_steps), 'stored_scope': 'final_frame'}
+    if md:
+        kind, ionic = 'molecular_dynamics', None
+    elif nscf:
+        kind, ionic = 'nscf', None
+    elif nsw == 0 or ibrion == -1:
+        kind, ionic = 'static', None
+    elif isinstance(nsw, int) and nsw > 0 and ibrion in (1, 2, 3):
+        kind, ionic = 'relaxation', bool(parsed.converged_ionic)
+    else:
+        kind, ionic = 'static', None
+
+    electronic = bool(parsed.converged_electronic and step.get('electronic_steps'))
+    if not electronic or ionic is False:
+        raise AIDBError('末步电子收敛未获确认' if not electronic else '结构弛豫离子收敛未获确认', 'not_converged')
+
+    params['LDAU'] = bool(parsed.is_hubbard)
+    kpoints = jsanitize(parsed.kpoints.as_dict(), strict=True)
+    spin = {key: params.get(key) for key in ('ISPIN', 'LNONCOLLINEAR', 'LSORBIT')}
+    method_inputs = {key: parsed.incar[key] for key in ('GGA', 'METAGGA', 'XC') if key in parsed.incar}
+    method_runtime = {key: params.get(key) for key in ('GGA', 'METAGGA', 'LMETAGGA', 'LHFCALC')}
+    pbe_header = (bool(parsed.potcar_symbols)
+                  and all(symbol.startswith('PAW_PBE ') for symbol in parsed.potcar_symbols)
+                  and all(str(value).upper() in ('--', 'NONE', '') for value in method_inputs.values())
+                  and str(params.get('GGA', '--')) in ('--', 'None', '')
+                  and str(params.get('METAGGA', '--')).upper() in ('--', 'NONE', '')
+                  and all(params.get(key) is False for key in ('LHFCALC', 'LMETAGGA', 'LDAU')))
+
+    def crystal(item):
+        symprec = 0.001
+        dataset = SpacegroupAnalyzer(item, symprec=symprec).get_symmetry_dataset()
+        symmetry = {'symbol': dataset.international, 'number': dataset.number,
+                    'algorithm': 'spglib', 'symprec_angstrom': symprec} if dataset else None
+        return {'structure': item.as_dict(), 'symmetry': symmetry,
+                'spacegroup': symmetry['symbol'] if symmetry else None}
+
+    if verify_inputs is not None:
+        verify_inputs(parsed, kind, params, [])
+
+    final = crystal(structure)
+    initial = crystal(parsed.initial_structure)
+    initial['source'] = 'vasprun.xml · initialpos'
+    frame_index = len(parsed.ionic_steps) - 1
+    fingerprint = hashlib.sha256(hashes['vasprun.xml'].encode()).hexdigest()
+    return {
+        'source_id': f'vasp:{fingerprint}:{frame_index}', 'frame_index': frame_index,
+        'structure': final.pop('structure'), 'energy': energy, 'forces': force.tolist(), 'charge': None,
+        'stress': (-stress).tolist() if stress is not None else None,
+        'stress_unit': 'kbar', 'stress_convention': 'tensile_positive',
+        'calculation_type': kind, 'calculation_parameters': params,
+        'provenance': {'input_stress_unit': 'kbar', 'input_stress_convention': 'vasp_compressive_positive',
+                       'stress_sign_conversion': -1,
+                       **({'stress_symmetrization': 'mean_of_transposed_xml_components'}
+                          if stress_symmetrized else {})} if stress is not None else {},
+        'source_metadata': {'software': 'VASP', 'vasp_facts': {
+            **final, 'initial_structure': initial,
+            'paw_population_e_per_atom': None,
+            'sampling': {'type': kind, **sampling},
+            'method': {'code': 'VASP', 'version': version, 'functional_input': method_inputs,
+                       'functional_runtime': method_runtime, 'input_encut_ev': parsed.incar.get('ENCUT'),
+                       'potcar_symbols': parsed.potcar_symbols, 'kpoints': kpoints, 'spin': spin},
+            'labels': {'energy_definition': 'e_0_energy', 'energy_unit': 'eV/cell', 'force_unit': 'eV/Angstrom',
+                       'electronic_converged': electronic, 'ionic_converged': ionic},
+            'source': {'sha256': hashes, 'file_sha256': raw_hashes, 'started': f'{date} {time_str}'.strip(),
+                       'run_fingerprint': fingerprint, 'xml_outcar_checks': {'vasprun_only': True},
+                       'workflow_inputs': workflow_input_evidence(folder, parsed),
+                       'field_evidence': {'structure_labels': 'vasprun.xml · 末个 calculation',
+                                          'electronic_convergence': 'vasprun.xml · 末步 SCF',
+                                          'ionic_convergence': 'vasprun.xml · converged_ionic' if ionic else None,
+                                          'paw_population': None, 'charge': None,
+                                          'completion': 'XML 闭合'}},
+        }},
+        'hubbard_u': dict(parsed.hubbards) if parsed.is_hubbard else None, 'pbe_header': pbe_header,
+    }
+
+
 def parse_vasp_result(folder, *, verify_inputs=None, include_temperature=False, submitted_incar=None,
                       band_kpoints=None, capture_bands=None):
+    xml = output_file(folder, 'vasprun.xml')
+    outcar = _optional_output_file(folder, 'OUTCAR')
+    if outcar is None:
+        return _parse_vasprun_only(folder, xml, verify_inputs=verify_inputs,
+                                   band_kpoints=band_kpoints, capture_bands=capture_bands)
     from ase.io.vasp import read_vasp_out
     from ase.stress import full_3x3_to_voigt_6_stress
     from ase.units import GPa
@@ -178,7 +315,6 @@ def parse_vasp_result(folder, *, verify_inputs=None, include_temperature=False, 
     from pymatgen.io.vasp.outputs import Outcar, Vasprun
     from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 
-    xml, outcar = (output_file(folder, name) for name in ('vasprun.xml', 'OUTCAR'))
     files = (xml, outcar)
     raw_hashes = {path.name: file_digest(path) for path in files}
     hashes = {name: file_digest(path, uncompressed=True)

@@ -18,7 +18,7 @@ DEPENDENCY_CACHE_SECONDS = 30
 REDACTED_PATH = "[redacted path]"
 # Match quoted paths and paths embedded in diagnostics while preserving URLs and units.
 _PATH_IN_TEXT = re.compile(
-    r"""\b(?:https?|s3)://[^\s"']+|"""
+    r"""\b(?:https?|s3|postgresql(?:\+[a-z0-9_]+)?)://[^\s"']+|"""
     r"""["'](?:/|[A-Za-z]:[\\/]|\\\\)[^"'\r\n]+["']|"""
     r"""(?<![a-zA-Z0-9_./\\])(?:file:/+|/+(?![\s/])|[A-Za-z]:[\\/]|\\\\)[^\r\n"'<>|;()]+"""
 )
@@ -73,6 +73,14 @@ def _public_text(value: str, workspace: Path, finetune_output: Path | None = Non
 
 def _redact_match(match: re.Match[str]) -> str:
     value = match[0]
+    if value.startswith("postgresql"):
+        try:
+            url = urlsplit(value)
+            host = url.hostname or ""
+            port = f":{url.port}" if url.port else ""
+            return urlunsplit((url.scheme, f"{host}{port}", url.path, "", ""))
+        except ValueError:
+            return REDACTED_PATH
     if not value.startswith(("http://", "https://", "s3://")):
         return REDACTED_PATH
     try:
@@ -188,13 +196,18 @@ def inspect(
         if health.get("base"):
             base.append(health["base"])
         if selected:
+            # Probe writability even for an unbound default so writable PostgreSQL defaults show archive-ready.
+            probe_ro = read_only and state == "bound"
             database = _run_probe(interpreter, operate_script, core_root, "database",
-                                  {"config_path": selected, "read_only": read_only}, timeout=3)
+                                  {"config_path": selected, "read_only": probe_ro}, timeout=3)
     elif python_ok and core_ok:
         base.append("runtime_probe_unavailable")
     if state == "default_available" and database.get("readable") is False:
         state = "default_unavailable"
-    writable = state == "bound" and not read_only and database.get("writable")
+    auto_writable_default = state == "default_available" and bool(database.get("writable"))
+    if auto_writable_default:
+        read_only = False
+    writable = (state == "bound" and not read_only and database.get("writable")) or auto_writable_default
     binding_summary = {
         "status": state,
         "binding_id": binding.get("binding_id"),
@@ -302,11 +315,13 @@ def _probe_finetune_dependencies() -> dict:
 def _probe_database(config_path: str, read_only: bool) -> dict:
     import sqlite3
 
-    from aidb_ops import workspace_config
+    from aidb_ops import is_postgres_config, open_workspace, workspace_config
 
     result = {"readable": False, "writable": False}
     try:
         config, _ = workspace_config(config_path, reading=read_only)
+        if is_postgres_config(config):
+            return open_workspace(config).probe(read_only=read_only)
         storage = config["ase_sqlite"]
         database, sidecar = Path(storage["path"]), Path(storage["json_sidecar_path"])
         lock = sidecar.with_name(sidecar.name + ".aidb_ops.lock")
@@ -319,7 +334,7 @@ def _probe_database(config_path: str, read_only: bool) -> dict:
             _writable_file(path) and _writable_directory(path.parent) for path in (database, sidecar)
         )
     except Exception:
-        # Config parsers and SQLite can fail; only structured status leaves the probe.
+        # Config parsers and database probes can fail; only structured status leaves the probe.
         pass
     return result
 

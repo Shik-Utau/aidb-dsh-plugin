@@ -12,6 +12,10 @@ import hashlib
 from contextlib import contextmanager
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
 
 def ensure_runtime() -> None:
     """Use only explicitly selected source and scientific Python; never discover a fallback."""
@@ -33,6 +37,25 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8')
 
 
+def is_postgres_config(config: dict) -> bool:
+    return config.get('_backend') == 'postgres'
+
+
+def storage_target(config: dict) -> str:
+    if is_postgres_config(config):
+        from postgres_workspace import redact_pg_url
+        return redact_pg_url(config['postgres']['url'])
+    return config['ase_sqlite']['path']
+
+
+def open_workspace(config: dict) -> Any:
+    if is_postgres_config(config):
+        from postgres_workspace import PostgresWorkspace
+        return PostgresWorkspace(config)
+    from ai_ready_db.ai_ready_db_Renaissance.local.local_workspace import LocalASEWorkspace
+    return LocalASEWorkspace(config)
+
+
 def workspace_config(path: str | None, *, reading: bool) -> tuple[dict, Path]:
     from ai_ready_db.config import load_config
     if not path:
@@ -42,7 +65,18 @@ def workspace_config(path: str | None, *, reading: bool) -> tuple[dict, Path]:
     # Require explicit storage locations, rather than load_config's data/ defaults.
     import yaml
     supplied = yaml.safe_load(config_path.read_text(encoding='utf-8'))
-    storage = supplied.get('ase_sqlite', {}) if isinstance(supplied, dict) else {}
+    supplied_dict = supplied if isinstance(supplied, dict) else {}
+    pg_supplied = supplied_dict.get('postgres')
+    ase_supplied = supplied_dict.get('ase_sqlite')
+    if isinstance(pg_supplied, dict) and pg_supplied.get('enabled', True) is not False and not ase_supplied:
+        from postgres_workspace import resolve_postgres_url
+        config['_backend'] = 'postgres'
+        config['database']['active_cloud_backend'] = 'postgres'
+        config['postgres']['enabled'] = True
+        config['postgres']['url'] = resolve_postgres_url(pg_supplied)
+        return config, config_path
+    config['_backend'] = 'ase_sqlite'
+    storage = ase_supplied if isinstance(ase_supplied, dict) else {}
     for key in ('path', 'json_sidecar_path'):
         if not storage.get(key):
             raise ValueError(f'Config must explicitly set ase_sqlite.{key}')
@@ -102,6 +136,9 @@ def stored_details(record: Any) -> dict:
 @contextmanager
 def database_lock(config: dict):
     """Serialize this adapter's readers/writers around aidb's SQLite + sidecar pair."""
+    if is_postgres_config(config):
+        yield
+        return
     import fcntl
     path = Path(config['ase_sqlite']['json_sidecar_path'] + '.aidb_ops.lock')
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -198,11 +235,10 @@ def matches(record: Any, conditions: dict) -> bool:
 
 
 def query_records(args: argparse.Namespace, run: Path) -> dict:
-    from ai_ready_db.ai_ready_db_Renaissance.local.local_workspace import LocalASEWorkspace
     conditions = read_conditions(args.conditions_json)
     config, config_path = workspace_config(args.config, reading=True)
     with database_lock(config):
-        workspace = LocalASEWorkspace(config)
+        workspace = open_workspace(config)
         if conditions.get('record_id'):
             record = workspace.get_record(conditions['record_id'])
             candidates = [record] if record is not None else []
@@ -216,8 +252,9 @@ def query_records(args: argparse.Namespace, run: Path) -> dict:
     with details.open('w', encoding='utf-8') as handle:
         for record in matched:
             handle.write(json.dumps(stored_details(record), ensure_ascii=False, allow_nan=False) + '\n')
+    backend_label = 'postgres' if is_postgres_config(config) else 'local'
     report = {'status': 'query_complete', 'conditions': conditions,
-              'scope': {'backend': 'local', 'database': config['ase_sqlite']['path'], 'namespaces': 'all'},
+              'scope': {'backend': backend_label, 'database': storage_target(config), 'namespaces': 'all'},
               'config_path': str(config_path), 'match_count': len(matched),
               'complete': True, 'details_path': str(details),
               'preview': [summary(record) for record in matched[:3]],
@@ -232,8 +269,9 @@ def vasp_method(parameters: dict) -> str | None:
     if meta and str(meta).upper() not in ('--', 'NONE'):
         return str(meta)
     gga = parameters.get('GGA')
-    return {'PE': 'PBE', 'PS': 'PBEsol', '91': 'PW91'}.get(str(gga),
-        str(gga) if gga and gga != '--' else None)
+    gga_key = str(gga).strip().upper() if gga is not None else ''
+    return {'PE': 'PBE', 'PS': 'PBEsol', '91': 'PW91'}.get(gga_key,
+        str(gga).strip() if gga and gga_key != '--' else None)
 
 
 def normalize_vasp_record(raw: dict, dataset: str, hubbard_u: dict | None) -> Any:
@@ -312,7 +350,6 @@ def parse_final_record(folder: Path, source_id: str, dataset: str) -> tuple[Any,
 
 
 def insert_record(args: argparse.Namespace, run: Path) -> dict:
-    from ai_ready_db.ai_ready_db_Renaissance.local.local_workspace import LocalASEWorkspace
     if not args.source_id.strip() or not args.source_dataset.strip():
         raise ValueError('source-id and source-dataset must be nonempty')
     config, config_path = workspace_config(args.config, reading=False)
@@ -325,10 +362,10 @@ def insert_record(args: argparse.Namespace, run: Path) -> dict:
     write_json(intended_path, stored_details(record))
     # Keep a receipt before writing, so a failed write/readback can be investigated without retrying.
     write_json(run / 'write-attempt.json', {'record_id': record.record_id,
-        'database': config['ase_sqlite']['path'], 'namespace': namespace,
+        'database': storage_target(config), 'namespace': namespace,
         'intended_record_path': str(intended_path), 'storage_state': 'unknown_until_verified'})
     with database_lock(config):
-        workspace = LocalASEWorkspace(config)
+        workspace = open_workspace(config)
         record_id = workspace.write_record(record, namespace, 'local_calculation', 'local_only')
         stored = workspace.get_record(record_id)
         if stored is None:
@@ -345,10 +382,13 @@ def insert_record(args: argparse.Namespace, run: Path) -> dict:
                 raise RuntimeError(f'Readback metadata mismatch: {key}; do not retry automatically')
     details = run / 'record.json'
     write_json(details, actual)
-    return {'status': 'insert_complete', 'record_id': record_id, 'readback_verified': True,
-        'database': config['ase_sqlite']['path'], 'sidecar': config['ase_sqlite']['json_sidecar_path'],
+    result = {'status': 'insert_complete', 'record_id': record_id, 'readback_verified': True,
+        'database': storage_target(config),
         'config_path': str(config_path), 'namespace': namespace, 'details_path': str(details),
         'summary': summary(stored), **evidence}
+    if not is_postgres_config(config):
+        result['sidecar'] = config['ase_sqlite']['json_sidecar_path']
+    return result
 
 
 def main() -> int:
