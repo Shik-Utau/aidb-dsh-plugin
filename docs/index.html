@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AIDB 开发进度与全局脉络文档</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --green-bg: #dcfce7;
+      --green-fg: #166534;
+      --green-bd: #86efac;
+      --yellow-bg: #fef3c7;
+      --yellow-fg: #92400e;
+      --yellow-bd: #fcd34d;
+      --gray-bg: #f1f5f9;
+      --gray-fg: #334155;
+      --gray-bd: #cbd5e1;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      padding: 0.12em 0.4em;
+      border-radius: 5px;
+      color: #0f172a;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--text);
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px rgba(15, 118, 110, 0.14);
+    }
+
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .nav a {
+      font-size: 13px;
+      color: var(--text-muted);
+      padding: 5px 10px;
+      border-radius: 999px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .nav a:hover {
+      background: var(--surface-soft);
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .meta-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .meta-tag.accent {
+      background: var(--accent-soft);
+      border-color: #99f6e4;
+      color: #115e59;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .hero p {
+      margin: 0;
+      color: var(--text-muted);
+      max-width: 820px;
+      font-size: 15px;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-top: 20px;
+    }
+
+    .stat-card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--text-subtle);
+      margin-bottom: 4px;
+    }
+
+    .stat-value {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .stat-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    section {
+      margin-top: 32px;
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.01em;
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge.green {
+      background: var(--green-bg);
+      color: var(--green-fg);
+      border-color: var(--green-bd);
+    }
+
+    .badge.yellow {
+      background: var(--yellow-bg);
+      color: var(--yellow-fg);
+      border-color: var(--yellow-bd);
+    }
+
+    .badge.gray {
+      background: var(--gray-bg);
+      color: var(--gray-fg);
+      border-color: var(--gray-bd);
+    }
+
+    .concepts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .card p {
+      margin: 6px 0 0;
+      font-size: 14px;
+      color: var(--text-muted);
+    }
+
+    .flywheel {
+      margin-top: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .flywheel-steps {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .flywheel-step {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .arrow {
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .filter-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      color: var(--text-muted);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .filter-btn.active {
+      background: var(--text);
+      color: #ffffff;
+      border-color: var(--text);
+    }
+
+    .pulse-stages {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    .stage-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .stage-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .stage-title {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .nodes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+    }
+
+    .node-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: var(--surface-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .node-item[data-status="green"] {
+      border-left: 4px solid #16a34a;
+    }
+
+    .node-item[data-status="yellow"] {
+      border-left: 4px solid #d97706;
+    }
+
+    .node-item[data-status="gray"] {
+      border-left: 4px solid #94a3b8;
+    }
+
+    .node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .node-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-subtle);
+    }
+
+    .node-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .node-desc {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    .node-links {
+      font-size: 12px;
+      color: var(--text-subtle);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+
+    .clean-list {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      color: var(--text-muted);
+      font-size: 14px;
+    }
+
+    .clean-list li + li {
+      margin-top: 8px;
+    }
+
+    .clean-list strong {
+      color: var(--text);
+    }
+
+    .gaps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .gap-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 4px solid #64748b;
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .gap-num {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-subtle);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .next-panel {
+      background: linear-gradient(135deg, #0f172a 0%, #134e4a 100%);
+      color: #f8fafc;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .next-panel h2 {
+      color: #ffffff;
+      margin-bottom: 10px;
+    }
+
+    .next-panel p {
+      color: #cbd5e1;
+      margin: 0 0 14px;
+      font-size: 14px;
+    }
+
+    .next-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+    }
+
+    .next-card {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .next-card h3 {
+      color: #ffffff;
+      margin-bottom: 6px;
+    }
+
+    .next-card p {
+      color: #e2e8f0;
+      margin: 0;
+      font-size: 13px;
+    }
+
+    footer {
+      margin-top: 36px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    @media (max-width: 640px) {
+      .hero {
+        padding: 20px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>AIDB 开发进度与全局脉络</span>
+      </div>
+      <nav class="nav" aria-label="页面导航">
+        <a href="#concepts">基本概念</a>
+        <a href="#pulse">全局脉络总图</a>
+        <a href="#local-status">本地真实水位</a>
+        <a href="#cloud-gaps">云端与飞轮空缺</a>
+        <a href="#next-steps">下一步</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-meta">
+        <span class="meta-tag accent">更新日期：2026-12-07</span>
+        <span class="meta-tag">聚焦范围：AIDB 核心能力、真实水位与待补空缺</span>
+        <span class="meta-tag">来源：<a href="research/aidb-pulse-and-gaps.md"><code>docs/research/aidb-pulse-and-gaps.md</code></a> · <a href="research/aidb-pulse-map.md"><code>aidb-pulse-map.md</code></a></span>
+      </div>
+      <h1>AIDB 整体脉络与剩余空缺</h1>
+      <p>
+        本页面向项目协作与进度同步，只聚焦 <strong>AIDB 本身的能力、真实稳固度与待补空缺</strong>（不含宿主外壳与旧任务记录）。
+        当前单机本地链路“前半圈”核心防错逻辑已打通，云端共享库、简化回流、模型回流及跨 Agent 协同为下一阶段重点建设方向。
+      </p>
+
+      <div class="summary-grid">
+        <div class="stat-card">
+          <div class="stat-label">🟢 已写扎实（前半圈）</div>
+          <div class="stat-value">检索 / VASP 入库 / 导出 / 微调准备</div>
+          <div class="stat-sub">双文件配对核对、哈希锁定、<code>write_unverified</code> 中断保护</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">🟡 存在短板 / 雏形</div>
+          <div class="stat-value">5 项本地脆点 + 上游云库雏形</div>
+          <div class="stat-sub">路径强绑定、SQLite+JSON 无跨文件事务、无大量脏数据压测</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">⚪ 核心待补空缺</div>
+          <div class="stat-value">云端底座与飞轮 4 大板块</div>
+          <div class="stat-sub">云端服务接通、跨库检索缓存、简化可追溯入库、模型回流与协同</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">当前阶段判断</div>
+          <div class="stat-value">待拍板 Objective &amp; Boundary</div>
+          <div class="stat-sub">确定一期要从 🟡/⚪ 点亮成 🟢 的目标与规则边界</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="concepts">
+      <div class="section-head">
+        <h2>一、先对齐几个基本概念</h2>
+      </div>
+      <div class="concepts-grid">
+        <article class="card">
+          <h3>1. AIDB 是什么</h3>
+          <p>材料计算领域的“科学数据大管家”，聚焦四件核心事：<strong>存</strong>（核对后入库）、<strong>查</strong>（按材料条件筛选）、<strong>用</strong>（导出科学文件或整理训练集）、<strong>溯源</strong>（保证每条数据来源和物理定义清晰）。</p>
+        </article>
+        <article class="card">
+          <h3>2. 本地库 vs 云端 SQL 库</h3>
+          <p><strong>本地库</strong>位于单机硬盘，目前可用但存在存储与原始文件强绑定的局限；<strong>云端 SQL 库</strong>是中心服务器共享 PostgreSQL，目前仅有代码雏形，尚未接通服务。</p>
+        </article>
+        <article class="card">
+          <h3>3. 数据回流 vs 模型回流</h3>
+          <p><strong>数据回流</strong>指 VASP 等任务完成后把结构、能量、原子力、应力与来源存回库中；<strong>模型回流</strong>指微调出新模型（如 DPA 势函数）后把训练结果、指标与模型引用回传共享。</p>
+        </article>
+        <article class="card">
+          <h3>4. 调度 Agent ↔ 执行 Agent</h3>
+          <p><strong>执行 Agent</strong> 负责具体用户任务计算与结果整理；<strong>调度 Agent</strong> 在云端统筹全局，收集结果、避免重复算，并把需补充的数据缺口派发下去。</p>
+        </article>
+      </div>
+
+      <div class="flywheel">
+        <strong>数据飞轮闭环目标：</strong>
+        <div class="flywheel-steps">
+          <span class="flywheel-step">计算产出数据</span>
+          <span class="arrow">→</span>
+          <span class="flywheel-step">稳定入云积累</span>
+          <span class="arrow">→</span>
+          <span class="flywheel-step">检索复用 / 微调模型</span>
+          <span class="arrow">→</span>
+          <span class="flywheel-step">新模型驱动更多材料计算</span>
+          <span class="arrow">→</span>
+          <span class="flywheel-step">再产出更多新数据</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="pulse">
+      <div class="section-head">
+        <h2>二、全局脉络总图（阶段与节点状态）</h2>
+        <div class="filter-bar" role="group" aria-label="按状态筛选节点">
+          <button class="filter-btn active" type="button" data-filter="all">全部节点 (14)</button>
+          <button class="filter-btn" type="button" data-filter="green">🟢 核心已通 (2)</button>
+          <button class="filter-btn" type="button" data-filter="yellow">🟡 短板 / 雏形 (4)</button>
+          <button class="filter-btn" type="button" data-filter="gray">⚪ 待设计实现 (8)</button>
+        </div>
+      </div>
+
+      <div class="pulse-stages">
+        <div class="stage-box">
+          <div class="stage-header">
+            <span class="stage-title">S1 · 一、单机本地链路（前半圈逻辑已通，整体未彻底稳）</span>
+            <span class="badge yellow">🟡 局部已通</span>
+          </div>
+          <div class="nodes-grid">
+            <div class="node-item" data-status="green">
+              <div class="node-top"><span class="node-id">L1</span><span class="badge green">🟢 已通</span></div>
+              <div class="node-title">基础检索与导出</div>
+              <div class="node-desc">本地库绑定、条件筛选分页、按 ID 独立读回、多格式严格物理量导出。</div>
+              <div class="node-links">下游：L2 · L4</div>
+            </div>
+            <div class="node-item" data-status="green">
+              <div class="node-top"><span class="node-id">L2</span><span class="badge green">🟢 已通</span></div>
+              <div class="node-title">严格 VASP 入库与微调命令生成</div>
+              <div class="node-desc">双文件交叉核对写入、读回校验，微调准备锁定 SHA-256 并吐出训练命令。</div>
+              <div class="node-links">下游：L3 · L5 · L6</div>
+            </div>
+            <div class="node-item" data-status="yellow">
+              <div class="node-top"><span class="node-id">L3</span><span class="badge yellow">🟡 脆点</span></div>
+              <div class="node-title">原件路径与单一格式绑死</div>
+              <div class="node-desc">微调强依赖 VASP 原始双文件绝对路径，当前仅支持 VASP 入库与 DeepMD-kit。</div>
+              <div class="node-links">下游：I1</div>
+            </div>
+            <div class="node-item" data-status="yellow">
+              <div class="node-top"><span class="node-id">L4</span><span class="badge yellow">🟡 脆点</span></div>
+              <div class="node-title">存储与扩展瓶颈</div>
+              <div class="node-desc">SQLite + sidecar 无跨文件原子事务，查库全量进内存过滤，<code>bind</code> 缺中断保护。</div>
+              <div class="node-links">上游：L1</div>
+            </div>
+            <div class="node-item" data-status="yellow">
+              <div class="node-top"><span class="node-id">L5</span><span class="badge yellow">🟡 缺口</span></div>
+              <div class="node-title">本地实战压测不足</div>
+              <div class="node-desc">日常库目前仍为空库（0 行），缺少大规模真实脏数据与完整训练实战压测。</div>
+              <div class="node-links">上游：L2</div>
+            </div>
+            <div class="node-item" data-status="gray">
+              <div class="node-top"><span class="node-id">L6</span><span class="badge gray">⚪ 缺失</span></div>
+              <div class="node-title">本地后半圈缺失</div>
+              <div class="node-desc">仅吐出启动命令，尚未接手训练执行、记录误差指标并回收新模型。</div>
+              <div class="node-links">下游：M1</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-box">
+          <div class="stage-header">
+            <span class="stage-title">S2 · 二、云端数据库底座与检索（雏形在，待接通）</span>
+            <span class="badge yellow">🟡/⚪ 雏形待接通</span>
+          </div>
+          <div class="nodes-grid">
+            <div class="node-item" data-status="yellow">
+              <div class="node-top"><span class="node-id">C1</span><span class="badge yellow">🟡 雏形</span></div>
+              <div class="node-title">上游现有云库能力盘点</div>
+              <div class="node-desc">上游已有两套 PostgreSQL 表设计雏形与简单直连函数，缺完整服务与权限体系。</div>
+              <div class="node-links">下游：C2</div>
+            </div>
+            <div class="node-item" data-status="gray">
+              <div class="node-top"><span class="node-id">C2</span><span class="badge gray">⚪ 待定</span></div>
+              <div class="node-title">明确云端接入方式与模型</div>
+              <div class="node-desc">选定目标库结构、服务端接口形态、网络依赖与账号权限边界。</div>
+              <div class="node-links">下游：C3 · I1</div>
+            </div>
+            <div class="node-item" data-status="gray">
+              <div class="node-top"><span class="node-id">C3</span><span class="badge gray">⚪ 待做</span></div>
+              <div class="node-title">打通云端查询与本地缓存</div>
+              <div class="node-desc">支持跨库检索、分页、去重，以及离线缓存策略与防污染机制。</div>
+              <div class="node-links">下游：M2</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="stage-box">
+            <div class="stage-header">
+              <span class="stage-title">S3 · 三、简化可追溯的数据回流（核心痛点）</span>
+              <span class="badge gray">⚪ 待设计实现</span>
+            </div>
+            <div class="nodes-grid">
+              <div class="node-item" data-status="gray">
+                <div class="node-top"><span class="node-id">I1</span><span class="badge gray">⚪ 待定</span></div>
+                <div class="node-title">定义云端简化入库规则</div>
+                <div class="node-desc">摆脱本地双原件强绑定，同时保住能量定义、单位正负号、来源与去重底线。</div>
+                <div class="node-links">上游：L3, C2 → 下游：I2</div>
+              </div>
+              <div class="node-item" data-status="gray">
+                <div class="node-top"><span class="node-id">I2</span><span class="badge gray">⚪ 待做</span></div>
+                <div class="node-title">实现稳定入库与防回流</div>
+                <div class="node-desc">区分原创计算与云端拉取数据，保证断网并发重试幂等不写乱。</div>
+                <div class="node-links">下游：M2 · A1</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-box">
+            <div class="stage-header">
+              <span class="stage-title">S4 · 四、模型回流与飞轮闭环</span>
+              <span class="badge gray">⚪ 待打通</span>
+            </div>
+            <div class="nodes-grid">
+              <div class="node-item" data-status="gray">
+                <div class="node-top"><span class="node-id">M1</span><span class="badge gray">⚪ 待做</span></div>
+                <div class="node-title">衔接训练完成与模型登记</div>
+                <div class="node-desc">记录训练所用数据集血缘、评估指标及新模型存放位置。</div>
+                <div class="node-links">上游：L6 → 下游：M2 · A1</div>
+              </div>
+              <div class="node-item" data-status="gray">
+                <div class="node-top"><span class="node-id">M2</span><span class="badge gray">⚪ 待做</span></div>
+                <div class="node-title">云端数据/模型反哺计算</div>
+                <div class="node-desc">让后续任务可直接检索云端积累的数据和模型继续迭代。</div>
+                <div class="node-links">上游：C3, I2, M1, A1</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="stage-box">
+          <div class="stage-header">
+            <span class="stage-title">S5 · 五、跨智能体协同</span>
+            <span class="badge gray">⚪ 待设计</span>
+          </div>
+          <div class="nodes-grid">
+            <div class="node-item" data-status="gray">
+              <div class="node-top"><span class="node-id">A1</span><span class="badge gray">⚪ 待设计</span></div>
+              <div class="node-title">定义调度 Agent 与执行 Agent 交互协议</div>
+              <div class="node-desc">覆盖任务完成主动上报、云端拍板确认、缺口任务下发以及取消/重算/重试状态同步。</div>
+              <div class="node-links">上游：I2, M1 → 下游：M2</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="local-status">
+      <div class="section-head">
+        <h2>三、本地链路真实水位：哪里稳、哪里还没稳？</h2>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <h3>3.1 已经写扎实的部分 <span class="badge green">🟢 前半圈防错稳</span></h3>
+          <ul class="clean-list">
+            <li><strong>本地库绑定、条件查询与会话隔离</strong>：显式绑定本地 SQLite + JSON 附属文件库，默认只读防误写；支持化学式、元素、领域、泛函、标签/原型、Hubbard U、空间群、温度等筛选，支持快照分页、同帧去重与按 ID 独立读回。</li>
+            <li><strong>严格的 VASP 写入核对与中断保护</strong>：支持单目录、1–100 目录批量归档与断点重试、以及任务快照登记；入库前交叉核对成对 <code>vasprun.xml</code> 与 <code>OUTCAR</code> 的时间/版本/收敛性/能量与力，写完独立读回；中断超时统一报 <code>write_unverified</code>。</li>
+            <li><strong>物理量严格的科学导出</strong>：导出 <code>extxyz</code>、<code>poscar</code>、<code>html</code>、<code>temperature</code> 时重新核对能量定义（<code>e_0_energy</code> vs <code>e_fr_energy</code>）、原子力单位和应力/维里正负号。</li>
+            <li><strong>微调准备与哈希锁定</strong>：筛选合格记录后重核原始双文件 SHA-256，按化学式约 80%/20% 切分训练/验证集，生成锁定全量文件哈希的清单并在确认后吐出 <code>dp --pt train ...</code> 命令。</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>3.2 尚未真正稳固的 5 个短板 <span class="badge yellow">🟡 不能忽略</span></h3>
+          <ul class="clean-list">
+            <li><strong>本地闭环断在半截</strong>：只做到“吐出训练命令”，不执行训练、不接训练完成事件、也不回收新模型和评估指标，后半圈是空的。</li>
+            <li><strong>过度绑死本地原始文件路径与单一软件</strong>：微调准备会回查原始 <code>vasprun.xml</code> 和 <code>OUTCAR</code> 的 SHA-256；目录挪动或仅存清洗数据时直接报 <code>source_missing</code> / <code>source_tampered</code>；入库仅支持 VASP，微调仅支持 DeepMD-kit。</li>
+            <li><strong>底层存储与查询的并发和性能天花板</strong>：SQLite 与 JSON sidecar 分文件存储，无跨文件原子事务（靠文件锁协调）；查询每次新起子进程扫库后全量捞回内存过滤；<code>bind</code> 会持久化修改绑定文件却未纳入写中断保护清单。</li>
+            <li><strong>微调准备默认路径过窄</strong>：默认只挑 <code>PBE</code> 且无 Hubbard U 的数据，且要求同一化学式至少 2 帧以上才拆得出训练/验证集。</li>
+            <li><strong>缺少大量真实脏数据与完整训练实战压测</strong>：完整 VASP 大夹具与真实训练检查点未随仓自带，日常库仍为 0 行空库，尚未经历高频并发与异常 VASP 输出实战。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="cloud-gaps">
+      <div class="section-head">
+        <h2>四、云端与数据飞轮待补的 4 块核心空缺</h2>
+      </div>
+      <div class="gaps-grid">
+        <article class="gap-card">
+          <div class="gap-num">空缺 1</div>
+          <h3>云端数据库底座本身还没接通</h3>
+          <ul class="clean-list">
+            <li><strong>现状</strong>：上游 <code>Ai-ready_Database</code> 已有两套 PostgreSQL 表设计雏形（单表目录 <code>materials_records</code> 与按 PBE/DFT+U/PBE+D3 精度分表规范库）和简单直连函数。</li>
+            <li><strong>缺口</strong>：缺实际部署开放的服务入口、PostgreSQL 网络依赖、生产账号凭据与权限隔离、超时/断网降级规则，以及两套表模型的最终选型与统一方案。</li>
+          </ul>
+        </article>
+
+        <article class="gap-card">
+          <div class="gap-num">空缺 2</div>
+          <h3>本地 ↔ 云端的检索、缓存和去重没打通</h3>
+          <ul class="clean-list">
+            <li><strong>缺口</strong>：跨库查询如何选源（手动切源 / 回退 / 联合检索）？分页总数与同结构多计算如何去重？云端拉取记录如何本地缓存、离线可用且不覆盖本地原创数据？</li>
+          </ul>
+        </article>
+
+        <article class="gap-card">
+          <div class="gap-num">空缺 3</div>
+          <h3>缺少“简化但仍可追溯”的云端 SQL 入库流程</h3>
+          <ul class="clean-list">
+            <li><strong>简化底线</strong>：不再强绑庞大 VASP 双原件，但必须留住能量定义、力/应力单位和正负号、计算参数、任务来源与算例指纹。</li>
+            <li><strong>防回流与防重复</strong>：区分云端拉取公开数据与本地原创计算，防回流污染，并发/断网重试保证幂等。</li>
+            <li><strong>云端数据如何支撑微调</strong>：无本地双原件时，靠补存最小关键帧、不可变训练制品还是另定准入凭证。</li>
+          </ul>
+        </article>
+
+        <article class="gap-card">
+          <div class="gap-num">空缺 4</div>
+          <h3>“模型回流”与“跨 Agent 协同”空白</h3>
+          <ul class="clean-list">
+            <li><strong>模型回流缺口</strong>：训练完成登记、数据集与模型血缘绑定、评估指标存储、模型产物共享取用。</li>
+            <li><strong>跨 Agent 协同缺口</strong>：执行 Agent 上报 vs 调度 Agent 拉取/派单、正式落库拍板权限、缺口任务下发、取消/重算/重试状态同步。</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="next-steps">
+      <div class="next-panel">
+        <h2>五、下一步怎么继续</h2>
+        <p>整套脉络和真实短板已经摊平摆在桌面上，建议按两步收口推进：</p>
+        <div class="next-grid">
+          <div class="next-card">
+            <h3>1. 先确认 Objective（一期目标）</h3>
+            <p>明确第一阶段先把哪些节点从 🟡/⚪ 变成 🟢：是否先补齐本地关键短板？云端飞轮一期打通到哪一步（仅“简化入云 + 检索复用”，还是同步纳入“模型回流”与“调度 Agent 跨用户派单”）？</p>
+          </div>
+          <div class="next-card">
+            <h3>2. 再确认 Boundary（规则边界）</h3>
+            <p>目标定好后，逐条拍板简化入库的科学底线、本地与云端职责切分、防回流幂等规则及跨 Agent 交互协议，然后拆成可分工并进的任务节点。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>维护路径：<code>aidb-dsh-plugin/docs/index.html</code>（源参考：<code>docs/research/aidb-pulse-and-gaps.md</code>）</span>
+      <span>路由：<code>/aidb-docs/</code>（免密公开查看，修改后刷新页面即同步）</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      const buttons = Array.from(document.querySelectorAll('.filter-btn'));
+      const nodes = Array.from(document.querySelectorAll('.node-item'));
+      buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          buttons.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const filter = btn.getAttribute('data-filter');
+          nodes.forEach((node) => {
+            const status = node.getAttribute('data-status');
+            node.classList.toggle('hidden', filter !== 'all' && status !== filter);
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
