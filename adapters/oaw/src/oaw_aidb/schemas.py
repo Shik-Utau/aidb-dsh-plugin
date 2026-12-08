@@ -59,10 +59,17 @@ class ArchiveVaspInput(BaseModel):
 
 class ArchiveBatchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    directories: list[str] = Field(
+    directories: list[str] | None = Field(
+        default=None,
         min_length=1,
         max_length=100,
-        description="Explicit list of 1–100 existing workspace VASP directories; never expand or search.",
+        description="Explicit list of 1–100 workspace VASP directories, or a single parent directory to scan.",
+    )
+    parent_directory: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=4096,
+        description="Optional workspace parent directory; recursively discovers subdirectories containing vasprun.xml.",
     )
 
 

@@ -84,6 +84,26 @@ def session(context, runtime):
         SKILL_SCRIPT, str(python), timeout=runtime.get("query_timeout", 60), env=env))
 
 
+def _default_is_postgres(runtime):
+    default = runtime.get("default_config_path")
+    if not isinstance(default, str) or not default.strip():
+        return False
+    try:
+        import yaml
+        data = yaml.safe_load(Path(default).expanduser().read_text(encoding="utf-8"))
+        pg = data.get("postgres") if isinstance(data, dict) else None
+        return isinstance(pg, dict) and pg.get("enabled", True) is not False and not data.get("ase_sqlite")
+    except Exception:
+        return False
+
+
+def _ensure_writable_binding(service, runtime):
+    """Auto-bind a configured PostgreSQL default as writable so users can archive without manual bind."""
+    if service.binding(allow_missing=True) is None and _default_is_postgres(runtime):
+        evidence = preflight(runtime, Path(runtime["default_config_path"]).expanduser(), reading=False)
+        service.bind(evidence["config_path"], default=False)
+
+
 def preflight_default(runtime):
     """Resolve the host's default independently of the session working directory."""
     path = Path(runtime["default_config_path"]).expanduser()
@@ -107,11 +127,13 @@ def execute(operation, args, trusted_context, runtime):
             return prepare_finetune(service, args, runtime) if operation == "prepare_finetune" else confirm_finetune(service, args)
         if operation == "record_vasp_task":
             from .task_archive import record_vasp_task
+            _ensure_writable_binding(service, runtime)
             return record_vasp_task(service, args.get("task_snapshot"))
         if operation == "bind":
             evidence = preflight(runtime, args.get("config_path", ""))
             return {**service.bind(evidence["config_path"]), "runtime": evidence}
         if operation == "query":
+            _ensure_writable_binding(service, runtime)
             select_default = (lambda: preflight_default(runtime)) if runtime.get("default_config_path") is not None else None
             value = service.query(args.get("conditions"), deduplicate=args.get("deduplicate", True),
                                   select_default=select_default)
@@ -127,6 +149,8 @@ def execute(operation, args, trusted_context, runtime):
             return published
         if operation in ("archive_batch", "archive_batch_retry"):
             from .batch_archive import run_batch
+            if operation == "archive_batch":
+                _ensure_writable_binding(service, runtime)
             return run_batch(service, args, parent_session_id=trusted_context.get("parent_session_id"),
                              retry=operation == "archive_batch_retry",
                              batch_id=trusted_context.get("archive_batch_id"))
@@ -138,6 +162,7 @@ def execute(operation, args, trusted_context, runtime):
                               item_index=args.get("item_index"), attempt_offset=args.get("attempt_offset", 0))
         if operation == "archive":
             from .archive import archive_vasp_result
+            _ensure_writable_binding(service, runtime)
             value = archive_vasp_result(service, args.get("directory"), parent_session_id=trusted_context.get("parent_session_id"))
             return value
         if operation == "archive_receipt":

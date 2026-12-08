@@ -26,16 +26,14 @@ def same_frame_candidates(workspace, intended):
             if not source.get('submitted_inputs'):
                 ambiguous.append(candidate)
             continue
-        if outcar == hashes['OUTCAR'] and candidate.frame_index == intended['frame_index']:
+        if outcar == hashes.get('OUTCAR') and candidate.frame_index == intended['frame_index']:
             verified.append(candidate)
-        elif outcar is None or candidate.frame_index is None:
+        elif (hashes.get('OUTCAR') is not None and outcar is None) or candidate.frame_index is None:
             ambiguous.append(candidate)
     return verified, ambiguous
 
 
 def archive(config_path, ops, run):
-    from ai_ready_db.ai_ready_db_Renaissance.local.local_workspace import LocalASEWorkspace
-
     config, _ = ops.workspace_config(config_path, reading=False)
     raw = json.loads((run / 'verified-source.json').read_text(encoding='utf-8'))
     facts = raw['source_metadata']['vasp_facts']
@@ -50,15 +48,14 @@ def archive(config_path, ops, run):
     intended = ops.stored_details(record)
     ops.write_json(run / 'intended-record.json', intended)
     identity = {'record_id': record.record_id, 'source_id': record.source_id, 'frame_index': record.frame_index}
-    storage = config['ase_sqlite']
-    ops.write_json(run / 'write-attempt.json', {
-        **identity, 'database': storage['path'], 'sidecar': storage['json_sidecar_path'],
-        'state': 'unverified',
-    })
+    attempt = {**identity, 'database': ops.storage_target(config), 'state': 'unverified'}
+    if not ops.is_postgres_config(config):
+        attempt['sidecar'] = config['ase_sqlite']['json_sidecar_path']
+    ops.write_json(run / 'write-attempt.json', attempt)
     phase = 'lookup_failed'
     try:
         with ops.database_lock(config):
-            storage = LocalASEWorkspace(config)
+            storage = ops.open_workspace(config)
             if raw['source_metadata'].get('source_ref'):
                 for candidate in storage.select_records({'source_id': record.source_id}):
                     if candidate.source_id != record.source_id:
